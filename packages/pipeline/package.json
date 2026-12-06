@@ -3,10 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "dependencies": { "@ichimoku/core": "*", "@ichimoku/upstox": "*" },
+  "dependencies": {
+    "@ichimoku/core": "*",
+    "@ichimoku/upstox": "*"
+  },
   "scripts": {
     "run": "tsx src/cli.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15"
   }
 }
