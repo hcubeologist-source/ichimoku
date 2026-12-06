@@ -9,7 +9,7 @@ Create an app with:
 | Field | Value |
 |---|---|
 | App name | `Ichimoku Scanner` |
-| Redirect URL | `https://ichimoku-scanner.<YOUR-SUBDOMAIN>.workers.dev/api/auth/callback` (see step 3 for your subdomain; you can edit it later) |
+| Redirect URL | `https://ichimoku-bl3.pages.dev/api/auth/callback` |
 | Postback URL | leave empty (or the same host, `/api/postback`; unused) |
 | Description | `Personal swing-trading scanner (read-only market data)` |
 | App type | Individual / personal use |
@@ -27,11 +27,21 @@ Run in PowerShell (twice for two different values):
 
 Use one as `TOKEN_ENCRYPTION_KEY` and the other as `INGEST_SECRET`.
 
-## 3. Cloudflare (Workers & Pages → Create → Import a repository → this repo)
+## 3. Cloudflare Pages (what you already created: `ichimoku-bl3.pages.dev`)
 
-- Build command: `npm run build`   Deploy command: `npx wrangler deploy`   Root: `/`
-- After the first deploy your URL is `https://ichimoku-scanner.<subdomain>.workers.dev`. Put that into the Upstox Redirect URL above.
-- Worker → Settings → Variables and Secrets → add these as **Secrets**:
+Project → Settings → Build:
+
+| Setting | Value |
+|---|---|
+| Production branch | `main` |
+| Framework preset | None |
+| Build command | `npm run build` |
+| Build output directory | `apps/web/dist` |
+| Root directory | `/` (empty) |
+
+The build also produces the API (`_worker.js`) and the D1 binding `DB` comes from `wrangler.jsonc`. If the dashboard does not pick it up: Settings → Bindings → add D1 database `ichimoku` as `DB`.
+
+Then Settings → Variables and Secrets (Production) → add these as **Secrets**:
 
 | Secret | Value |
 |---|---|
@@ -41,14 +51,16 @@ Use one as `TOKEN_ENCRYPTION_KEY` and the other as `INGEST_SECRET`.
 | `TOKEN_ENCRYPTION_KEY` | random value from step 2 |
 | `INGEST_SECRET` | the other random value from step 2 |
 
-The D1 database `ichimoku` is already created and the table exists. It is bound in `wrangler.jsonc`.
+Your site URL is `https://ichimoku-bl3.pages.dev`. Upstox Redirect URL: `https://ichimoku-bl3.pages.dev/api/auth/callback`.
+
+Deploy without GitHub (alternative): `npx wrangler login`, then `npm run build` and `npx wrangler pages deploy apps/web/dist --project-name ichimoku-bl3`.
 
 ## 4. GitHub (repo → Settings → Secrets and variables → Actions → New repository secret)
 
 | Secret | Value |
 |---|---|
 | `UPSTOX_ANALYTICS_TOKEN` | same Analytics token |
-| `INGEST_URL` | `https://ichimoku-scanner.<subdomain>.workers.dev` |
+| `INGEST_URL` | `https://ichimoku-bl3.pages.dev` |
 | `INGEST_SECRET` | same value as in Cloudflare |
 
 Then Actions → **Daily snapshot** → Run workflow. The most liquid stocks show up in the scanner within minutes; the full run takes about an hour and then repeats every weekday at 17:00 IST.
