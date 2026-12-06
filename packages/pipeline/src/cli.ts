@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { RequestQueue } from '@ichimoku/core';
 import { UpstoxClient, fetchInstrumentMaster } from '@ichimoku/upstox';
+import { fetchEvents, fetchNews } from './intel';
 import { runPipeline, type Payload, type Store, type StoredSeries } from './pipeline';
 
 const args = process.argv.slice(2);
@@ -46,6 +47,7 @@ async function publish(p: Payload) {
 const client = new UpstoxClient({ token, queue: new RequestQueue({ timeoutMs: 20_000, maxRetries: 4, baseBackoffMs: 1000 }) });
 await runPipeline({
   client,
+  intel: flag('no-intel') ? undefined : { news: (name, now) => fetchNews(name, now), events: (isin, now) => fetchEvents(client, isin, now) },
   loadMaster: async () => [...(await fetchInstrumentMaster('NSE')), ...(flag('bse') ? await fetchInstrumentMaster('BSE') : [])],
   store,
   publish,

@@ -19,13 +19,18 @@ export interface Settings {
   riskPct: number;
   maxPositionPct: number;
   theme: 'dark' | 'light';
+  /** User attests they check results/board-meeting dates themselves (no free source lists them). */
+  userChecksEvents: boolean;
 }
-export const DEFAULT_SETTINGS: Settings = { capital: 500_000, riskPct: 0.75, maxPositionPct: 20, theme: 'dark' };
+export const DEFAULT_SETTINGS: Settings = { capital: 500_000, riskPct: 0.75, maxPositionPct: 20, theme: 'dark', userChecksEvents: false };
 
 interface UI {
   settings: Settings;
   setSettings: (s: Partial<Settings>) => void;
   watchlist: string[];
+  /** Verdict per stock when the user last acknowledged alerts. */
+  seen: Record<string, string>;
+  setSeen: (m: Record<string, string>) => void;
   filters: Filters;
   toggleWatch: (key: string) => void;
   setFilters: (f: Partial<Filters>) => void;
@@ -38,6 +43,8 @@ export const useUI = create<UI>()(
       settings: DEFAULT_SETTINGS,
       setSettings: (v) => set((s) => ({ settings: { ...s.settings, ...v } })),
       watchlist: [],
+      seen: {},
+      setSeen: (seen) => set({ seen }),
       filters: DEFAULT_FILTERS,
       toggleWatch: (key) => set((s) => ({ watchlist: s.watchlist.includes(key) ? s.watchlist.filter((k) => k !== key) : [...s.watchlist, key] })),
       setFilters: (f) => set((s) => ({ filters: { ...s.filters, ...f } })),

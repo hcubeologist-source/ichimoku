@@ -12,3 +12,4 @@ export * from './backtest';
 export * from './regime';
 export * from './tradeplan';
 export * from './allocation';
+export * from './intel';

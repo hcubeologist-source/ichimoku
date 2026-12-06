@@ -1,6 +1,6 @@
 import {
   Priority, adjustIfNeeded, backtestProfile, breadthOf, buildPlan, buildSnapshotRow, evidenceOf, regimeOf, buildUniverse, chunk, dropPartial, istDate, parseUpstoxDate, suspiciousGaps,
-  type Candle, type Evidence, type Instrument, type RawInstrument, type RegimeResult, type SnapshotRow, type Trade, type TradePlan,
+  type Candle, type EventCheck, type Evidence, type NewsCheck, type Instrument, type RawInstrument, type RegimeResult, type SnapshotRow, type Trade, type TradePlan,
 } from '@ichimoku/core';
 import type { OhlcQuote, UpstoxClient } from '@ichimoku/upstox';
 
@@ -25,14 +25,20 @@ export interface Payload {
   evidence?: { pooled: Evidence } | null;
   plans?: TradePlan[];
 }
+export interface Intel {
+  news(name: string, now: number): Promise<NewsCheck>;
+  events(isin: string, now: number): Promise<EventCheck>;
+}
 export interface Deps {
+  /** Optional news/event lookups. Absent = gates stay UNKNOWN. */
+  intel?: Intel;
   client: Pick<UpstoxClient, 'ohlc' | 'dailyCandles' | 'corporateActions'>;
   loadMaster: () => Promise<RawInstrument[]>;
   store: Store;
   publish: (p: Payload) => Promise<void>;
   now: () => number;
   log: (s: string) => void;
-  opts: { limit?: number; full?: boolean; publishEvery?: number; includeBse?: boolean; concurrency?: number; historyDays?: number; minTurnoverCr?: number; maxPlans?: number };
+  opts: { limit?: number; full?: boolean; publishEvery?: number; includeBse?: boolean; concurrency?: number; historyDays?: number; minTurnoverCr?: number; maxPlans?: number; maxIntel?: number };
 }
 
 const DAY = 86_400_000;
@@ -175,15 +181,27 @@ export async function runPipeline(d: Deps) {
   log(`evidence: ${evidence.all.n} pooled trades, net expectancy ${evidence.all.expectancyPct.toFixed(2)}%, hit5 ${(evidence.all.hit[5]! * 100).toFixed(0)}%`);
 
   const plans: TradePlan[] = [];
+  let intelCalls = 0;
+  const byKey = new Map(universe.map((u) => [u.key, u]));
   const candidates = all.filter((r) => r.score >= 4 && r.liq !== 'POOR').sort((a, b) => b.rank - a.rank).slice(0, d.opts.maxPlans ?? 150);
   for (const r of candidates) {
     const s = store.get(r.key);
     if (!s) continue;
     const t = tradesByKey.get(r.key) ?? [];
     const se = t.length ? { n: t.length, hit5: t.filter((x) => x.reached[5] != null).length / t.length, expectancyPct: t.reduce((a, x) => a + x.netPct, 0) / t.length } : null;
-    const plan = buildPlan({ row: r, candles: dropPartial(s.candles, now), regime: regime.regime, evidence, stockEvidence: se });
+    const base = { row: r, candles: dropPartial(s.candles, now), regime: regime.regime, evidence, stockEvidence: se };
+    let plan = buildPlan(base);
+    // News/events cost network calls, so look them up only for stocks that pass every other gate (capped).
+    const eligible = plan && d.intel && intelCalls < (d.opts.maxIntel ?? 60) && plan.gates.every((g) => g.status === 'PASS' || g.id === 'news' || g.id === 'events' || g.id === 'adv');
+    if (eligible && d.intel) {
+      intelCalls++;
+      const inst = byKey.get(r.key);
+      const [news, events] = await Promise.all([d.intel.news(r.name, now), inst ? d.intel.events(inst.isin, now) : Promise.resolve(null)]);
+      plan = buildPlan({ ...base, news, events });
+    }
     if (plan) plans.push({ ...plan, evidence: null }); // pooled evidence is shipped once, not per plan
   }
+  log(`intel lookups: ${intelCalls}`);
   log(`plans: ${plans.length} (${plans.filter((p) => p.verdict === 'BUY_SETUP').length} BUY SETUP)`);
   await d.publish({ asof: d.now(), rows: all, complete: true, progress: { done, total: order.length }, stats: { ...stats }, regime, evidence: { pooled: evidence }, plans });
   log(`done: ${rows.size} rows; ${JSON.stringify(stats)}`);

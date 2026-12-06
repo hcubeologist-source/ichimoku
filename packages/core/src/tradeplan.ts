@@ -2,6 +2,7 @@ import { chooseStop, type Evidence } from './backtest';
 import { DEFAULT_CHARGES, roundTripCharges, type ChargeConfig } from './charges';
 import { analyse } from './ichimoku';
 import { atr, sma, swings } from './indicators';
+import { eventsGate, newsGate, type EventCheck, type NewsCheck } from './intel';
 import type { Regime } from './regime';
 import type { SnapshotRow } from './snapshot';
 import type { Candle } from './types';
@@ -20,7 +21,7 @@ export interface PlanConfig {
   maxAdvPct: number; // order value as % of average daily traded value
   minScore: number;
   blockRiskOff: boolean;
-  /** News/event gates cannot be verified until phase 6. While true, they must PASS (not merely be unknown) for BUY SETUP. */
+  /** While true, news/event gates must PASS (not merely be unknown) for BUY SETUP. */
   requireNewsCheck: boolean;
 }
 export const DEFAULT_PLAN: PlanConfig = {
@@ -60,6 +61,8 @@ export interface TradePlan {
   holdSessions: number;
   evidence: Evidence | null;
   stockEvidence: { n: number; hit5: number; expectancyPct: number } | null;
+  news: NewsCheck | null;
+  events: EventCheck | null;
 }
 
 export interface PlanInputs {
@@ -68,6 +71,8 @@ export interface PlanInputs {
   regime: Regime | null;
   evidence: Evidence | null;
   stockEvidence?: TradePlan['stockEvidence'];
+  news?: NewsCheck | null;
+  events?: EventCheck | null;
   cfg?: PlanConfig;
   charges?: ChargeConfig;
 }
@@ -117,6 +122,8 @@ export function buildPlan(i: PlanInputs): TradePlan | null {
   const ev = i.evidence;
   const evOk = !!ev && ev.sufficient;
   const oosOk = !ev || ev.outOfSample.n < 10 || ev.outOfSample.expectancyPct > 0;
+  const nw = newsGate(i.news);
+  const evg = eventsGate(i.events, c[c.length - 1]!.date, 14);
   const gates: Gate[] = [
     g('signal', 'Confirmed Strong Bullish / Bullish Watchlist', a.confirmedBullish && last.score >= cfg.minScore ? 'PASS' : 'FAIL',
       a.confirmedBullish ? `Confirmed, score ${last.score}${last.score >= cfg.minScore ? '' : ` below ${cfg.minScore}`}.` : 'Not confirmed on two consecutive closes.', true),
@@ -125,8 +132,8 @@ export function buildPlan(i: PlanInputs): TradePlan | null {
       last.cloudState === 'ABOVE' ? 'Price above the cloud.' : above200 && rising200 ? 'Above a rising 200 DMA.' : 'Below the cloud and not above a rising 200 DMA.', true),
     g('regime', 'Market regime not RISK-OFF', i.regime === null ? 'UNKNOWN' : i.regime === 'RISK_OFF' && cfg.blockRiskOff ? 'FAIL' : 'PASS',
       i.regime === null ? 'Regime not available.' : `Regime is ${i.regime.replace('_', '-')}.`),
-    g('news', 'No high-risk news', 'UNKNOWN', 'News check ships in phase 6; not verified.'),
-    g('events', 'No results/ex-date/board meeting in holding window', 'UNKNOWN', 'Event calendar ships in phase 6; not verified.'),
+    g('news', 'No high-risk news', nw.status, nw.reason),
+    g('events', 'No results/ex-date/board meeting in holding window', evg.status, evg.reason),
     g('extension', `Not extended >${cfg.maxExtensionPct}% above Kijun`, last.kijunDistance * 100 <= cfg.maxExtensionPct ? 'PASS' : 'FAIL', `${(last.kijunDistance * 100).toFixed(1)}% above Kijun.`),
     g('stopcap', `Stop within ${cfg.stopCapPct}% cap`, stopPct <= cfg.stopCapPct ? 'PASS' : 'FAIL', `Tightest valid stop is ${stopPct.toFixed(1)}% below entry.`),
     g('rr', `Net R:R to T1 at least ${cfg.minRR}`, rrNet >= cfg.minRR ? 'PASS' : 'FAIL', `${rrNet.toFixed(2)} after charges (reward ${cfg.t1Pct}%, risk ${stopPct.toFixed(1)}%).`),
@@ -146,6 +153,7 @@ export function buildPlan(i: PlanInputs): TradePlan | null {
     entry: { trigger, zoneLow, zoneHigh: ceiling, ceiling, text: `Buy on a move above ${trigger} (prior high). Zone ${zoneLow}-${ceiling}. Do not chase above ${ceiling}.` },
     stop, stopPct: r2(stopPct), targets: { t1, t2, t3 }, rrNet: r2(rrNet), riskPerShare: r2(risk), costPerShare: r2(costPerShare),
     turnoverRs: turnover, holdSessions: cfg.holdSessions, evidence: ev, stockEvidence: i.stockEvidence ?? null,
+    news: i.news ?? null, events: i.events ?? null,
   };
 }
 
@@ -174,4 +182,14 @@ export function sizePlan(p: TradePlan, o: { capital: number; riskPct: number; ma
     qty, amount: r2(qty * e), pctOfCapital: r2((qty * e * 100) / o.capital), stopLossRs: Math.round(-net(p.stop)),
     t1ProfitRs: Math.round(net(p.targets.t1)), t2ProfitRs: Math.round(net(p.targets.t2)), binding, advOk: qty <= byAdv,
   };
+}
+
+/**
+ * No free source lists results dates, so the events gate is usually UNKNOWN. The user may attest that they checked the
+ * company calendar themselves; only then does a plan whose every other gate passes become BUY SETUP. Never the default.
+ */
+export function effectiveVerdict(p: TradePlan, userChecksEvents: boolean): Verdict {
+  if (p.verdict !== 'WATCH' || !userChecksEvents) return p.verdict;
+  const blocking = p.gates.filter((g) => g.id !== 'adv' && g.status !== 'PASS');
+  return blocking.length > 0 && blocking.every((g) => g.id === 'events' && g.status === 'UNKNOWN') ? 'BUY_SETUP' : p.verdict;
 }

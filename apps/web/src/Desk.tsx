@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { Link } from '@tanstack/react-router';
-import { allocate, DEFAULT_ALLOC, type Quote } from '@ichimoku/core';
+import { allocate, DEFAULT_ALLOC, effectiveVerdict, type Quote, type TradePlan } from '@ichimoku/core';
 import { ApiError } from './api';
 import { ErrorBlock, FreshnessBadge } from './components';
 import { useLiveQuotes, useMarket, useSnapshot } from './data';
@@ -48,21 +48,54 @@ function IndexTiles() {
   );
 }
 
+/** In-app alerts (no push on the free plan): what changed since the user last acknowledged. */
+function Alerts({ plans, verdicts, watchlist, seen, onAck }: { plans: { key: string; sym: string; gates: { id: string; status: string; reason: string }[] }[]; verdicts: Record<string, string>; watchlist: string[]; seen: Record<string, string>; onAck: (m: Record<string, string>) => void }) {
+  const first = Object.keys(seen).length === 0;
+  const items: { key: string; sym: string; text: string; tone: 'bull' | 'bear' }[] = [];
+  for (const p of plans) {
+    const now = verdicts[p.key] ?? 'WATCH';
+    const before = seen[p.key];
+    if (!first && now === 'BUY_SETUP' && before !== 'BUY_SETUP') items.push({ key: p.key, sym: p.sym, text: 'is a new BUY SETUP', tone: 'bull' });
+    else if (!first && before === 'BUY_SETUP' && now !== 'BUY_SETUP') items.push({ key: p.key, sym: p.sym, text: `is no longer a buy setup (${now.replace('_', ' ').toLowerCase()})`, tone: 'bear' });
+    const newsFail = p.gates.find((g) => g.id === 'news' && g.status === 'FAIL');
+    if (watchlist.includes(p.key) && newsFail) items.push({ key: p.key, sym: p.sym, text: `high-risk news: ${newsFail.reason}`, tone: 'bear' });
+  }
+  if (items.length === 0 && !first) return null;
+  return (
+    <Card>
+      <SectionTitle aside={<button className="min-h-11 underline" onClick={() => onAck(verdicts)}>{first ? 'Start tracking changes' : 'Mark all seen'}</button>}>What changed</SectionTitle>
+      {items.length === 0 ? (
+        <p className="text-sm text-muted">Alerts appear here when a stock becomes or stops being a buy setup, or a starred stock gets high-risk news. Nothing is pushed to your phone.</p>
+      ) : (
+        <ul className="space-y-1 text-sm">
+          {items.map((a) => (
+            <li key={a.key + a.text} className="flex gap-2"><span aria-hidden className={a.tone === 'bull' ? 'text-bull' : 'text-bear'}>{a.tone === 'bull' ? '▲' : '▼'}</span><span><Link to="/stock/$key" params={{ key: a.key }} className="font-semibold hover:underline">{a.sym}</Link> {a.text}</span></li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
 export function Desk() {
   const snap = useSnapshot();
   const settings = useUI((s) => s.settings);
   const watchlist = useUI((s) => s.watchlist);
+  const seen = useUI((s) => s.seen);
+  const setSeen = useUI((s) => s.setSeen);
   const d = snap.data;
 
   const view = useMemo(() => {
     if (!d?.plans) return null;
-    const buys = d.plans.filter((p) => p.verdict === 'BUY_SETUP').sort((a, b) => b.rank - a.rank);
-    const watch = d.plans.filter((p) => p.verdict === 'WATCH').sort((a, b) => b.rank - a.rank);
+    const vOf = (p: TradePlan) => effectiveVerdict(p, settings.userChecksEvents);
+    const buys = d.plans.filter((p) => vOf(p) === 'BUY_SETUP').sort((a, b) => b.rank - a.rank);
+    const watch = d.plans.filter((p) => vOf(p) === 'WATCH').sort((a, b) => b.rank - a.rank);
+    const verdicts: Record<string, string> = Object.fromEntries(d.plans.map((p) => [p.key, vOf(p)]));
     const alloc = allocate(buys, [], { ...DEFAULT_ALLOC, capital: settings.capital, riskPct: settings.riskPct, maxPositionPct: settings.maxPositionPct });
     // What stops the WATCH list from becoming BUY: count failing / unverified gates, most common first.
     const blockers = new Map<string, number>();
     for (const p of watch) for (const g of p.gates) if (g.status !== 'PASS' && g.id !== 'adv') blockers.set(g.label, (blockers.get(g.label) ?? 0) + 1);
-    return { buys, watch, alloc, blockers: [...blockers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4) };
+    return { verdicts, buys, watch, alloc, blockers: [...blockers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4) };
   }, [d, settings]);
 
   if (snap.isLoading) return <div className="space-y-4"><Skeleton className="h-28" /><Skeleton className="h-24" /><Skeleton className="h-64" /></div>;
@@ -124,6 +157,8 @@ export function Desk() {
       )}
 
       <IndexTiles />
+
+      {view && <Alerts plans={d!.plans ?? []} verdicts={view.verdicts} watchlist={watchlist} seen={seen} onAck={setSeen} />}
 
       <section>
         <SectionTitle aside={view ? `${view.buys.length} qualifying` : undefined}>Buy setups</SectionTitle>

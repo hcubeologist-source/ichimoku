@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router';
-import { sizePlan, type Evidence, type Gate, type TradePlan, type Verdict } from '@ichimoku/core';
+import { effectiveVerdict, sizePlan, type Evidence, type Gate, type TradePlan, type Verdict } from '@ichimoku/core';
 import { lakhCrore, pct, rupees, rupees0 } from './format';
 import { useUI } from './store';
 import { Card, Chip, Stat } from './ui';
@@ -44,8 +44,35 @@ export function GateList({ gates }: { gates: Gate[] }) {
   );
 }
 
+const SEV = { HIGH: 'text-bear', WATCH: 'text-warn', INFO: 'text-muted' } as const;
+const SEV_ICON = { HIGH: '✖', WATCH: '◐', INFO: '·' } as const;
+
+export function Intel({ plan }: { plan: TradePlan }) {
+  const items = plan.news?.items.slice(0, 6) ?? [];
+  const evs = plan.events?.events.filter((e) => e.kind !== 'OTHER').slice(0, 4) ?? [];
+  if (!plan.news && !plan.events) return <p className="text-xs text-muted">News and events are looked up only for stocks that pass every other gate.</p>;
+  return (
+    <div className="space-y-2">
+      {plan.news?.ok === false && <p className="text-xs text-warn">⚠ News feed could not be read; not verified.</p>}
+      {items.length > 0 && (
+        <ul className="space-y-1 text-sm">
+          {items.map((n) => (
+            <li key={n.url + n.ts} className="flex gap-2">
+              <span aria-label={n.severity} className={`w-4 shrink-0 text-center font-bold ${SEV[n.severity]}`}>{SEV_ICON[n.severity]}</span>
+              <span><a href={n.url} target="_blank" rel="noopener noreferrer" className="hover:underline">{n.title}</a> <span className="text-xs text-muted">{n.source} · {new Date(n.ts).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}{n.why ? ` · ${n.why}` : ''}</span></span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {plan.news?.ok && items.length === 0 && <p className="text-xs text-muted">No headlines in the last 7 days.</p>}
+      {evs.length > 0 && <p className="text-xs text-warn">Upcoming: {evs.map((e) => `${e.text} (${e.date})`).join('; ')}</p>}
+    </div>
+  );
+}
+
 export function PlanCard({ plan, evidence, compact = false }: { plan: TradePlan; evidence?: Evidence | null; compact?: boolean }) {
   const s = useUI((x) => x.settings);
+  const verdict = effectiveVerdict(plan, s.userChecksEvents);
   const size = sizePlan(plan, { capital: s.capital, riskPct: s.riskPct, maxPositionPct: s.maxPositionPct });
   const failing = plan.gates.filter((g) => g.status === 'FAIL');
   const unknown = plan.gates.filter((g) => g.status === 'UNKNOWN' && (g.id === 'news' || g.id === 'events'));
@@ -55,7 +82,7 @@ export function PlanCard({ plan, evidence, compact = false }: { plan: TradePlan;
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <Link to="/stock/$key" params={{ key: plan.key }} className="text-lg font-semibold hover:underline">{plan.sym}</Link>
-            <VerdictChip v={plan.verdict} />
+            <VerdictChip v={verdict} />{verdict !== plan.verdict && <Chip tone="warn" title="You attested that you check results dates yourself">you verify results date</Chip>}
           </div>
           <p className="truncate text-xs text-muted">{plan.name} · as of {plan.asOf} close · relevance {plan.rank}</p>
         </div>
@@ -85,10 +112,13 @@ export function PlanCard({ plan, evidence, compact = false }: { plan: TradePlan;
       {compact ? (
         <div className="mt-3 flex flex-wrap gap-1.5">
           {failing.map((g) => <Chip key={g.id} tone="bear">✖ {g.label}</Chip>)}
-          {unknown.length > 0 && <Chip tone="warn" title="News and events are not checked until phase 6">? News & events unverified</Chip>}
+          {unknown.length > 0 && <Chip tone="warn" title="News or event source unavailable or incomplete">? News/events unverified</Chip>}
         </div>
       ) : (
-        <div className="mt-4"><div className="label mb-2">Gates</div><GateList gates={plan.gates} /></div>
+        <>
+          <div className="mt-4"><div className="label mb-2">Gates</div><GateList gates={plan.gates} /></div>
+          <div className="mt-4"><div className="label mb-2">News and events</div><Intel plan={plan} /></div>
+        </>
       )}
     </Card>
   );

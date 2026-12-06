@@ -44,6 +44,14 @@ export function Settings() {
       </Card>
 
       <Card>
+        <SectionTitle>Results dates</SectionTitle>
+        <label className="flex min-h-11 cursor-pointer items-start gap-3 text-sm">
+          <input type="checkbox" checked={settings.userChecksEvents} onChange={(e) => setSettings({ userChecksEvents: e.target.checked })} className="mt-1 size-5" />
+          <span>I check each company's results and board-meeting dates myself before entering.<span className="mt-1 block text-xs text-muted">No free source lists them, so that gate is otherwise "unverified" and nothing can reach BUY SETUP. Turning this on lets a stock whose every other gate passes show as BUY SETUP, labelled "you verify results date". Ex-dates (dividend, split, bonus) are still checked automatically.</span></span>
+        </label>
+      </Card>
+
+      <Card>
         <SectionTitle>Appearance</SectionTitle>
         <div className="flex gap-2" role="group" aria-label="Theme">
           {(['dark', 'light'] as const).map((t) => (
