@@ -106,6 +106,22 @@ describe('market routes', () => {
     expect(j.news['NSE_EQ|INE009A01021']![0]!.title).toBe('Infosys wins deal');
     expect(j.news['NSE_EQ|INE002A01018']).toEqual([]);
   });
+  it('market data prefers the Analytics Token and survives a revoked OAuth cookie', async () => {
+    const session = await seal(KEY, { t: 'REVOKED', exp: Date.now() + 3600_000 });
+    const seen: string[] = [];
+    vi.stubGlobal('fetch', async (_u: string, init?: RequestInit) => {
+      const auth = (init?.headers as Record<string, string>).Authorization;
+      seen.push(auth);
+      if (auth === 'Bearer REVOKED') return new Response('{}', { status: 401 });
+      return Response.json({ status: 'success', data: { 'NSE_INDEX:Nifty 50': { last_price: 25000, instrument_token: 'NSE_INDEX|Nifty 50', prev_ohlc: { close: 24900 } } } });
+    });
+    const r = await req('/api/market/quotes?keys=NSE_INDEX%7CNifty%2050', { headers: { cookie: `ich_s=${session}` } }, live);
+    expect(r.status).toBe(200);
+    expect(seen[0]).toBe('Bearer AN');
+    // Without an Analytics Token the OAuth token is used; if Upstox rejects it, the answer is token_invalid.
+    const r2 = await req('/api/market/quotes?keys=NSE_INDEX%7CNifty%2050', { headers: { cookie: `ich_s=${session}` } });
+    expect(r2.status).toBe(401);
+  });
   it('maps an expired token to 401 token_invalid', async () => {
     vi.stubGlobal('fetch', async () => new Response('{}', { status: 401 }));
     const r = await req('/api/market/status', undefined, live);

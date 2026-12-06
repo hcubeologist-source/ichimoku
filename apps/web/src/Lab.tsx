@@ -107,21 +107,31 @@ export function Lab() {
     const modes: Mode[] = compare ? ['displaced', 'current'] : ['displaced'];
     const acc: Record<Mode, (Trade & { sym: string })[]> = { displaced: [], current: [] };
     let failed = 0;
-    for (let i = 0; i < u.length; i++) {
-      setBusy(`${u[i]!.sym} (${i + 1}/${u.length})`);
-      try {
-        const d = await qc.fetchQuery(candlesQuery(u[i]!.key, 1500));
-        const c = dropPartial(d.candles, Date.now());
-        for (const m of modes) for (const t of run(c, p, m)) acc[m].push({ ...t, sym: u[i]!.sym });
-      } catch (e) {
-        failed++;
-        if (e instanceof ApiError && (e.code === 'token_invalid' || e.code === 'no_credentials')) {
-          setErr(ERROR_TEXT[e.code] ?? e.code);
-          setBusy(null);
-          return;
+    // 5 downloads at a time (each is one edge-cached call); the backtest itself runs as each stock arrives.
+    let next = 0;
+    let loaded = 0;
+    let fatal: string | null = null;
+    const worker = async () => {
+      while (next < u.length && !fatal) {
+        const s = u[next++]!;
+        try {
+          const d = await qc.fetchQuery(candlesQuery(s.key, 1500));
+          const c = dropPartial(d.candles, Date.now());
+          for (const m of modes) for (const t of run(c, p, m)) acc[m].push({ ...t, sym: s.sym });
+        } catch (e) {
+          failed++;
+          if (e instanceof ApiError && (e.code === 'token_invalid' || e.code === 'no_credentials')) fatal = ERROR_TEXT[e.code] ?? e.code;
         }
+        loaded++;
+        setBusy(`${loaded}/${u.length} stocks`);
+        await new Promise((r) => setTimeout(r, 0)); // keep the page responsive
       }
-      await new Promise((r) => setTimeout(r, 0)); // keep the page responsive
+    };
+    await Promise.all(Array.from({ length: Math.min(5, u.length) }, worker));
+    if (fatal) {
+      setErr(fatal);
+      setBusy(null);
+      return;
     }
     setBusy(null);
     if (failed) setErr(`${failed} of ${u.length} stocks could not be loaded and were left out.`);

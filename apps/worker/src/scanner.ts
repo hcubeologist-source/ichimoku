@@ -52,14 +52,26 @@ export function mergeSnapshot(existing: Stored | null, incoming: Stored): Stored
 
 export const scanner = new Hono<AppEnv>();
 
+/**
+ * The stored blob is already JSON: it is streamed as-is (no parse + re-serialise of ~0.6 MB, which costs most of the
+ * free plan's CPU budget) and kept in the edge cache for 30 s, keyed by its write time so a new publish is never hidden.
+ */
 scanner.get('/snapshot', async (c) => {
   if (!c.env.DB) return c.json({ error: 'no_snapshot', reason: 'database_not_bound' }, 503);
+  const headers = { 'content-type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=30, stale-while-revalidate=300' };
   try {
-    const s = await readSnapshot(c.env.DB);
-    if (!s) return c.json({ error: 'no_snapshot', reason: 'pipeline_not_run' }, 503);
-    // The snapshot only changes when the pipeline publishes: let the edge keep it for a minute.
-    return c.json(s, 200, { 'Cache-Control': 'public, max-age=30, stale-while-revalidate=300' });
-  } catch {
+    const meta = await c.env.DB.prepare('SELECT updated_at FROM blobs WHERE key = ?').bind(KEY).first<{ updated_at: number }>();
+    if (!meta) return c.json({ error: 'no_snapshot', reason: 'pipeline_not_run' }, 503);
+    const store = (globalThis as { caches?: { default?: Cache } }).caches?.default;
+    const cacheKey = new Request(`${new URL(c.req.url).origin}/__snapshot/${meta.updated_at}`);
+    const hit = store ? await store.match(cacheKey) : undefined;
+    if (hit) return new Response(hit.body, { headers: { ...headers, 'x-snapshot-cache': 'hit' } });
+    const r = await c.env.DB.prepare('SELECT value FROM blobs WHERE key = ?').bind(KEY).first<{ value: string }>();
+    if (!r) return c.json({ error: 'no_snapshot', reason: 'pipeline_not_run' }, 503);
+    if (store) c.executionCtx?.waitUntil?.(store.put(cacheKey, new Response(r.value, { headers: { 'content-type': headers['content-type'], 'cache-control': 'max-age=300' } })));
+    return new Response(r.value, { headers: { ...headers, 'x-snapshot-cache': 'miss' } });
+  } catch (e) {
+    if (/no such table/i.test(String(e))) return c.json({ error: 'no_snapshot', reason: 'pipeline_not_run' }, 503);
     return c.json({ error: 'db_error' }, 500);
   }
 });

@@ -17,10 +17,36 @@ const KEY_RE = /^(NSE|BSE)_(EQ|INDEX)\|[A-Za-z0-9 &_.-]{1,40}$/;
 
 type Ctx = Context<AppEnv>;
 
-async function client(c: Ctx) {
+/**
+ * Market data never needs the daily login: the 1-year Analytics Token covers quotes, candles, news and the feed.
+ * So it goes first; a visitor's OAuth cookie is only a fallback. If Upstox rejects one token (an OAuth token can be
+ * revoked before 03:30 IST, e.g. by a newer login), the next one is tried, so a stale cookie can never black out
+ * live prices while a valid token exists.
+ */
+async function tokens(c: Ctx): Promise<{ token: string; source: string }[]> {
+  const out: { token: string; source: string }[] = [];
+  const analytics = c.env.UPSTOX_ANALYTICS_TOKEN?.trim();
+  if (analytics) out.push({ token: analytics, source: 'analytics' });
   const t = await resolveToken(c);
-  if (!t.token) return null;
-  return { api: new UpstoxClient({ token: t.token, queue }), source: t.source };
+  if (t.token && t.source === 'oauth' && t.token !== analytics) out.push({ token: t.token, source: 'oauth' });
+  return out;
+}
+
+type Api = UpstoxClient;
+/** Runs `fn` with each available token until one is accepted. Returns null when there are no credentials at all. */
+async function withApi<T>(c: Ctx, fn: (api: Api, source: string) => Promise<T>): Promise<{ value: T } | null> {
+  const list = await tokens(c);
+  if (!list.length) return null;
+  let last: unknown;
+  for (const t of list) {
+    try {
+      return { value: await fn(new UpstoxClient({ token: t.token, queue }), t.source) };
+    } catch (e) {
+      last = e;
+      if (!(e instanceof TokenInvalidError)) throw e;
+    }
+  }
+  throw last;
 }
 
 export function errorResponse(c: Ctx, e: unknown) {
@@ -51,14 +77,13 @@ async function cached(c: Ctx, ttlSec: number, produce: () => Promise<unknown>) {
 export const market = new Hono<AppEnv>();
 
 market.get('/status', async (c) => {
-  const cl = await client(c);
-  if (!cl) return noCreds(c);
   try {
-    const body = await cached(c, 20, async () => {
-      const s = await cl.api.marketStatus('NSE', { priority: Priority.LIVE, maxWaitMs: MAX_WAIT_MS });
+    const r = await withApi(c, (api) => cached(c, 20, async () => {
+      const s = await api.marketStatus('NSE', { priority: Priority.LIVE, maxWaitMs: MAX_WAIT_MS });
       return { exchange: 'NSE', status: s.status, open: s.status === 'NORMAL_OPEN', lastUpdated: s.lastUpdated, asof: Date.now() };
-    });
-    return c.json(body);
+    }));
+    if (!r) return noCreds(c);
+    return c.json(r.value);
   } catch (e) {
     return errorResponse(c, e);
   }
@@ -67,11 +92,11 @@ market.get('/status', async (c) => {
 market.get('/quotes', async (c) => {
   const keys = (c.req.query('keys') ?? '').split(',').map((k) => k.trim()).filter(Boolean);
   if (keys.length === 0 || keys.length > 500 || !keys.every((k) => KEY_RE.test(k))) return c.json({ error: 'bad_keys' }, 400);
-  const cl = await client(c);
-  if (!cl) return noCreds(c);
   try {
     const now = Date.now();
-    const raw = await cl.api.ohlc(keys, { priority: Priority.LIVE, maxWaitMs: MAX_WAIT_MS });
+    const r = await withApi(c, (api) => api.ohlc(keys, { priority: Priority.LIVE, maxWaitMs: MAX_WAIT_MS }));
+    if (!r) return noCreds(c);
+    const raw = r.value;
     const quotes = raw
       .map((q): Quote | undefined =>
         mergeTick(
@@ -90,17 +115,16 @@ market.get('/quotes', async (c) => {
 market.get('/candles/:key', async (c) => {
   const key = decodeURIComponent(c.req.param('key'));
   if (!KEY_RE.test(key)) return c.json({ error: 'bad_key' }, 400);
-  const cl = await client(c);
-  if (!cl) return noCreds(c);
   const now = Date.now();
   const days = Math.min(Math.max(Number(c.req.query('days') ?? 400) || 400, 60), 1500);
   try {
-    const body = await cached(c, 600, async () => {
-      const candles = await cl.api.dailyCandles(key, istDate(now - days * 86_400_000), istDate(now), { priority: Priority.SELECTED, maxWaitMs: MAX_WAIT_MS });
+    const r = await withApi(c, (api) => cached(c, 600, async () => {
+      const candles = await api.dailyCandles(key, istDate(now - days * 86_400_000), istDate(now), { priority: Priority.SELECTED, maxWaitMs: MAX_WAIT_MS });
       const last = candles.at(-1);
       return { key, candles, partialLast: !!last && isPartialDaily(last.date, now), asof: now };
-    });
-    return c.json(body);
+    }));
+    if (!r) return noCreds(c);
+    return c.json(r.value);
   } catch (e) {
     return errorResponse(c, e);
   }
@@ -113,15 +137,14 @@ market.get('/candles/:key', async (c) => {
 market.get('/news', async (c) => {
   const keys = [...new Set((c.req.query('keys') ?? '').split(',').map((k) => k.trim()).filter(Boolean))].sort();
   if (keys.length === 0 || keys.length > 30 || !keys.every((k) => KEY_RE.test(k))) return c.json({ error: 'bad_keys' }, 400);
-  const cl = await client(c);
-  if (!cl) return noCreds(c);
   try {
-    const body = await cached(c, 600, async () => {
+    const r = await withApi(c, (api) => cached(c, 600, async () => {
       const now = Date.now();
-      const m = await cl.api.news(keys, now, { priority: Priority.SELECTED, maxWaitMs: MAX_WAIT_MS });
+      const m = await api.news(keys, now, { priority: Priority.SELECTED, maxWaitMs: MAX_WAIT_MS });
       return { news: Object.fromEntries(m), asof: now, source: 'upstox' };
-    });
-    return c.json(body);
+    }));
+    if (!r) return noCreds(c);
+    return c.json(r.value);
   } catch (e) {
     return errorResponse(c, e);
   }
@@ -129,10 +152,10 @@ market.get('/news', async (c) => {
 
 /** The wss URL is single-use: issue a fresh one for every connect and never cache it. */
 market.get('/feed-url', async (c) => {
-  const cl = await client(c);
-  if (!cl) return noCreds(c);
   try {
-    return c.json({ url: await cl.api.feedUrl({ maxWaitMs: MAX_WAIT_MS }), source: cl.source });
+    const r = await withApi(c, async (api, source) => ({ url: await api.feedUrl({ maxWaitMs: MAX_WAIT_MS }), source }));
+    if (!r) return noCreds(c);
+    return c.json(r.value);
   } catch (e) {
     return errorResponse(c, e);
   }
