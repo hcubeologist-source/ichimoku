@@ -51,5 +51,5 @@ await runPipeline({
   publish,
   now: Date.now,
   log: (s) => console.log(s),
-  opts: { full: flag('full'), limit: val('limit') ? Number(val('limit')) : undefined, includeBse: flag('bse') },
+  opts: { full: flag('full'), limit: val('limit') ? Number(val('limit')) : undefined, includeBse: flag('bse'), minTurnoverCr: val('min-turnover') ? Number(val('min-turnover')) : undefined },
 });

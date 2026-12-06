@@ -28,7 +28,7 @@ export interface Deps {
   publish: (p: Payload) => Promise<void>;
   now: () => number;
   log: (s: string) => void;
-  opts: { limit?: number; full?: boolean; publishEvery?: number; includeBse?: boolean; concurrency?: number; historyDays?: number };
+  opts: { limit?: number; full?: boolean; publishEvery?: number; includeBse?: boolean; concurrency?: number; historyDays?: number; minTurnoverCr?: number };
 }
 
 const DAY = 86_400_000;
@@ -38,7 +38,7 @@ export async function runPipeline(d: Deps) {
   const { client, store, log } = d;
   const now = d.now();
   const today = istDate(now);
-  const stats = { instruments: 0, quoted: 0, backfilled: 0, toppedUp: 0, refetched: 0, failed: 0, adjusted: 0, skippedNoHistory: 0 };
+  const stats = { instruments: 0, quoted: 0, backfilled: 0, toppedUp: 0, refetched: 0, failed: 0, adjusted: 0, skippedNoHistory: 0, skippedIlliquid: 0 };
 
   const universe: Instrument[] = buildUniverse(await d.loadMaster(), { includeBse: d.opts.includeBse });
   stats.instruments = universe.length;
@@ -62,6 +62,14 @@ export async function runPipeline(d: Deps) {
   };
   let order = [...universe].sort((a, b) => prior(b) - prior(a));
   if (quotes.size > 0) order = order.filter((i) => quotes.has(i.key)); // no quote = not trading/suspended
+  // Poor liquidity (< Rs 5 crore/day) always blocks entry, so thin stocks are not worth a history call: skipping them
+  // cuts the first run from ~2,800 requests to ~1,500 and keeps it inside one 30-minute rate window.
+  const minTurnover = (d.opts.minTurnoverCr ?? 1) * 1e7;
+  if (quotes.size > 0 && minTurnover > 0) {
+    const before = order.length;
+    order = order.filter((i) => prior(i) >= minTurnover || store.get(i.key) !== undefined);
+    stats.skippedIlliquid = before - order.length;
+  }
   if (d.opts.limit) order = order.slice(0, d.opts.limit);
 
   const from = istDate(now - (d.opts.historyDays ?? 420) * DAY);

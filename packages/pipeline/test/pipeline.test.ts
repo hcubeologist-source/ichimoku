@@ -29,7 +29,7 @@ function harness(over: Partial<Record<string, Candle[]>> = {}) {
   const deps = (opts = {}) => ({
     client, store: { get: (k: string) => store.get(k), set: (k: string, v: StoredSeries) => void store.set(k, v) },
     loadMaster: async () => [raw('LIQ', 'INE1'), raw('ILLIQ', 'INE2'), raw('DEAD', 'DEAD')],
-    publish: async (p: Payload) => void payloads.push(p), now: () => NOW, log: () => {}, opts: { concurrency: 2, ...opts },
+    publish: async (p: Payload) => void payloads.push(p), now: () => NOW, log: () => {}, opts: { concurrency: 2, minTurnoverCr: 0, ...opts },
   });
   return { calls, payloads, store, deps };
 }
@@ -64,6 +64,13 @@ describe('pipeline', () => {
     const r = await runPipeline(h.deps());
     expect(h.calls.some((c) => c.startsWith('candles'))).toBe(false);
     expect(r.stats.refetched).toBe(0);
+  });
+  it('skips illiquid stocks (no history calls spent on them)', async () => {
+    const h = harness();
+    const r = await runPipeline(h.deps({ minTurnoverCr: 1 })); // INE2 trades 5 shares: far below Rs 1 crore
+    expect(r.rows.map((x) => x.sym)).toEqual(['LIQ']);
+    expect(r.stats.skippedIlliquid).toBe(1);
+    expect(h.calls).not.toContain('candles:NSE_EQ|INE2');
   });
   it('a limit caps work', async () => {
     const h = harness();
