@@ -34,7 +34,9 @@ export async function resolveToken(c: Context<AppEnv>, now = Date.now()): Promis
   return { token: null, source: 'none', expiresAt: null };
 }
 
-const redirectUri = (c: Context<AppEnv>) => c.env.UPSTOX_REDIRECT_URI ?? `${new URL(c.req.url).origin}/api/auth/callback`;
+// Pasted secrets often carry stray spaces/newlines, which Upstox reports as UDAPI100068; always trim.
+const clean = (v?: string) => v?.trim() || undefined;
+const redirectUri = (c: Context<AppEnv>) => clean(c.env.UPSTOX_REDIRECT_URI) ?? `${new URL(c.req.url).origin}/api/auth/callback`;
 const secure = (c: Context<AppEnv>) => new URL(c.req.url).protocol === 'https:';
 
 // Best-effort per-isolate limiter for auth routes (free plan has no Rate Limiting binding guarantees).
@@ -62,11 +64,12 @@ auth.use('*', async (c, next) => {
 
 auth.get('/login', (c) => {
   const env: Env = c.env;
-  if (!env.UPSTOX_API_KEY || !env.UPSTOX_API_SECRET) return c.json({ error: 'not_configured' }, 503);
+  const apiKey = clean(env.UPSTOX_API_KEY);
+  if (!apiKey || !clean(env.UPSTOX_API_SECRET)) return c.json({ error: 'not_configured' }, 503);
   const state = randomState();
   setCookie(c, STATE, state, { httpOnly: true, secure: secure(c), sameSite: 'Lax', path: '/api/auth', maxAge: 600 });
   const u = new URL(AUTHORIZE);
-  u.searchParams.set('client_id', env.UPSTOX_API_KEY);
+  u.searchParams.set('client_id', apiKey);
   u.searchParams.set('redirect_uri', redirectUri(c));
   u.searchParams.set('response_type', 'code');
   u.searchParams.set('state', state);
@@ -87,8 +90,8 @@ auth.get('/callback', async (c) => {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
     body: new URLSearchParams({
       code,
-      client_id: env.UPSTOX_API_KEY,
-      client_secret: env.UPSTOX_API_SECRET,
+      client_id: clean(env.UPSTOX_API_KEY)!,
+      client_secret: clean(env.UPSTOX_API_SECRET)!,
       redirect_uri: redirectUri(c),
       grant_type: 'authorization_code',
     }),
@@ -116,6 +119,9 @@ auth.get('/status', async (c) => {
     connected: r.source !== 'none',
     source: r.source,
     expiresAt: r.expiresAt,
+    // Non-secret: lets you compare exactly what is sent with what the Upstox app has registered (UDAPI100068).
+    redirectUri: redirectUri(c),
+    clientIdHint: clean(c.env.UPSTOX_API_KEY) ? `${clean(c.env.UPSTOX_API_KEY)!.slice(0, 4)}… (${clean(c.env.UPSTOX_API_KEY)!.length} chars)` : null,
     oauthConfigured: !!(c.env.UPSTOX_API_KEY && c.env.UPSTOX_API_SECRET && c.env.TOKEN_ENCRYPTION_KEY),
     // When an OAuth login has lapsed we say so, instead of silently looking connected.
     needsReconnect: r.source !== 'oauth' && !!getCookie(c, SESSION),
