@@ -6,9 +6,11 @@
   "scripts": {
     "dev": "wrangler dev",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
   },
   "dependencies": {
+    "@ichimoku/core": "^0.1.0",
+    "@ichimoku/upstox": "^0.1.0",
     "hono": "^4.13.23"
   }
 }

@@ -1,38 +1,5 @@
 import { Link, Outlet, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
-import { useQuery } from '@tanstack/react-query';
-
-interface Health {
-  ok: boolean;
-  mode: 'live' | 'demo';
-}
-
-function useHealth() {
-  return useQuery<Health>({
-    queryKey: ['health'],
-    queryFn: async () => {
-      const r = await fetch('/api/health', { cache: 'no-store' });
-      if (!r.ok) throw new Error(`health ${r.status}`);
-      return r.json();
-    },
-    refetchInterval: 60_000,
-  });
-}
-
-function ModeBadge() {
-  const { data, isError, refetch } = useHealth();
-  if (isError)
-    return (
-      <button onClick={() => refetch()} className="min-h-11 rounded px-3 text-sm text-warn underline">
-        ⚠ Backend unreachable — retry
-      </button>
-    );
-  if (!data) return <span className="text-sm text-zinc-500">Checking…</span>;
-  return data.mode === 'demo' ? (
-    <span className="rounded border border-warn px-2 py-1 text-xs font-semibold text-warn">DEMO DATA — not live</span>
-  ) : (
-    <span className="rounded border border-bull px-2 py-1 text-xs font-semibold text-bull">LIVE MODE</span>
-  );
-}
+import { ModeBadge, ReconnectBanner, UpstoxConnection } from './components';
 
 const tabs = [
   { to: '/', label: 'Desk' },
@@ -49,6 +16,7 @@ function Shell() {
         <h1 className="text-lg font-semibold">Ichimoku Scanner</h1>
         <ModeBadge />
       </header>
+      <ReconnectBanner />
       <nav aria-label="Primary" className="fixed inset-x-0 bottom-0 z-10 flex border-t border-zinc-800 bg-black sm:static sm:justify-start sm:border-b sm:border-t-0">
         {tabs.map((t) => (
           <Link
@@ -83,7 +51,12 @@ const routeTree = root.addChildren([
   route('/scanner', 'Scanner', 'Coming in phase 4.'),
   route('/lab', 'Strategy lab', 'Coming in phase 5.'),
   route('/portfolio', 'Portfolio & Journal', 'Coming in phase 7.'),
-  route('/settings', 'Settings', 'Coming in phase 7.'),
+  createRoute({ getParentRoute: () => root, path: '/settings', component: () => (
+    <div className="space-y-4">
+      <h2 className="text-xl font-semibold">Settings</h2>
+      <UpstoxConnection />
+    </div>
+  ) }),
 ]);
 
 export const router = createRouter({ routeTree });

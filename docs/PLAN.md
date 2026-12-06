@@ -40,9 +40,9 @@ Indicators (SMA/EMA, RSI, MACD, Stoch, ADX/DI, ATR, Bollinger, Donchian, VWAP, O
 
 ## 4. Phases
 
-1. Repo, tooling, CI, deploy skeleton, Demo mode shell. *(done in this pass)*
-2. `core` indicators + Ichimoku + tests + fixture generator. *(done in this pass: Ichimoku, core indicators; remaining indicators next)*
-3. Upstox: OAuth (state-validated), analytics token, instrument master, candles V3, quote normaliser, feed, priority queue. **Docs re-read at the start of this phase; docs win over the brief.**
+1. Repo, tooling, CI, deploy skeleton, Demo mode shell. *(done)*
+2. `core` indicators + Ichimoku + tests. *(done; pandas-ta golden fixtures still open)*
+3. Upstox: OAuth (state-validated), analytics token, instrument master, candles V3, quote normaliser, feed URL, priority queue. *(done except the browser-side websocket + protobuf decoder, see addendum)*
 4. Backfill, snapshots, scanner, chart, stock page.
 5. Backtester, regime, sector, trade plan, evidence, allocation, Desk.
 6. News, events, alerts.
@@ -66,3 +66,35 @@ Each phase: typecheck, lint, test, build, commit, short report.
 | Stale price shown as live | freshness badge from normaliser; invalid token ⇒ never LIVE |
 | Secrets leakage | secrets only in Cloudflare; CI secret scan; CSP; no token in logs |
 | Bundle budget 200 KB gz | code-split chart/panels; budget check in CI |
+
+## 6. Addendum: Cloudflare free plan (no card) and fast loading
+
+**Constraint:** no payment method on Cloudflare. Everything must run on the Workers Free plan. Used: Workers, static assets, Cache API, cron triggers, D1 and KV (free tier, optional). **Not used:** Workers Paid, R2 (needs a card even for its free tier), Queues, paid Durable Objects, Browser Rendering. Workers AI (free daily allowance) stays optional.
+
+Free-plan limits that shaped the design (from Cloudflare docs, verify in the dashboard): ~10 ms CPU per request, 50 subrequests per request, D1 100k row-writes/day and 5M row-reads/day, KV 1k writes/day.
+
+**Upstox facts verified in the docs (Dec 2026), and what they imply**
+
+| fact | consequence |
+|---|---|
+| Historical/quote APIs: 50/s, 500/min, **2,000 per 30 min** | A one-call-per-stock backfill of ~3,000 NSE equities takes ~45 min; too slow and too many subrequests for a Worker. |
+| OHLC Quotes V3 takes **500 keys per call** (`interval=1d`) | Whole-universe live overlay and the daily top-up = ~6 calls. |
+| Daily candle V3: up to a decade per call | One call per stock for 1 year of history. |
+| **Analytics Token**: 1 year, read-only, no static IP, works for candles, quotes, news, fundamentals, websocket | The data path uses it and needs no daily login. Daily OAuth is only for portfolio/orders. |
+| OAuth token expires **03:30 IST** daily | Expiry computed from that rule, banner shown, cached prices never marked live. |
+| Feed authorise URL is **single-use** | Worker issues a fresh one on every connect/reconnect; never cached. |
+| Quote responses are keyed `SEGMENT:SYMBOL` | Parser keys by `instrument_token` inside the entry. |
+| Instrument master: public gz files (NSE ≈ 2.2 MB gz, 88k rows incl. derivatives) | Parsed only in Node (pipeline), never in a Worker. ~2.8k NSE `EQ` + `BE` stocks. |
+
+**Heavy work runs in GitHub Actions (free), not in the Worker.** A scheduled workflow (after close, Mon-Fri) uses `@ichimoku/upstox` + `@ichimoku/core` with the Analytics Token as a GitHub secret to: download the master, backfill/top up candles (liquid names first so a usable snapshot exists early), compute snapshots, then POST them to the Worker's authenticated `/api/internal/ingest`. Candle history is cached between runs with `actions/cache`; a weekly full refresh repairs split/bonus adjustment drift. Row-writes stay ~5k/day (one snapshot shard per 500 instruments), far under D1's 100k.
+
+**Why loading never hangs**
+- Scanner = one precomputed, gzip-able snapshot read (a handful of D1 rows, edge-cached), not a computation.
+- Every Worker route has a hard ceiling: 7 s upstream timeout, one retry, 4 s max queue wait, then an explicit error code (`token_invalid`, `rate_limited`, `upstream_timeout`, `no_credentials`).
+- Browser `api()` aborts at 8 s; every block has an error state with Retry. No spinner outlives its deadline.
+- Live overlay is one REST call for up to 500 symbols; websocket is an upgrade, REST is the fallback.
+- Today's in-progress daily bar is flagged `partialLast` and excluded from confirmation.
+
+**Adjustment policy:** Upstox ratio strings are ambiguous, so `adjustIfNeeded` only adjusts when the price gap across the ex-date matches a candidate factor, and reports skipped actions. Whether Upstox daily candles arrive pre-adjusted can only be confirmed with real data; the first pipeline run logs the verdict per action.
+
+**Still open from phase 3:** browser websocket client with protobuf decoding (needs Upstox's `.proto`; fetch it from the docs when building) and a fixture recorded from a real response.
