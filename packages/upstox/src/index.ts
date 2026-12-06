@@ -6,10 +6,11 @@
  *  - Holidays:              GET /v2/market/holidays
  *  - Feed authorize V3:     GET /v3/feed/market-data-feed/authorize  (URL is single-use)
  *  - Corporate actions:     GET /v2/fundamentals/:isin/corporate-actions
+ *  - News (Apr 2026):       GET /v2/news?category=instrument_keys&instrument_keys=a,b  (max 30 keys, last 7 days, page_size<=100)
  * Limits: 50/s, 500/min, 2000/30min — enforced by the shared RequestQueue, not here.
  * The 1-year Analytics Token is read-only and works for all of the above without a static IP.
  */
-import { HttpError, Priority, RequestQueue, type Candle, type PriorityLevel, type RawInstrument } from '@ichimoku/core';
+import { HttpError, Priority, RequestQueue, parseUpstoxNews, type Candle, type NewsItem, type PriorityLevel, type RawInstrument } from '@ichimoku/core';
 
 export const BASE = 'https://api.upstox.com';
 export const INSTRUMENT_URLS = {
@@ -152,6 +153,20 @@ export class UpstoxClient {
   async feedUrl(c?: CallOptions): Promise<string> {
     const d = await this.get<{ authorized_redirect_uri: string }>('/v3/feed/market-data-feed/authorize', 'feed-authorize', { priority: Priority.LIVE, ...c });
     return d.authorized_redirect_uri;
+  }
+
+  /** Up to 30 instrument keys per call (UDAPI1193 above that). Returns news per key; keys with no news map to []. */
+  async news(keys: string[], now: number, c?: CallOptions): Promise<Map<string, NewsItem[]>> {
+    if (keys.length === 0) return new Map();
+    if (keys.length > 30) throw new RangeError('max 30 instrument keys per news call');
+    const d = await this.get<unknown>(
+      `/v2/news?category=instrument_keys&instrument_keys=${keys.map(encodeURIComponent).join(',')}&page_number=1&page_size=100`,
+      'news',
+      { priority: Priority.SELECTED, ...c },
+    );
+    const m = parseUpstoxNews(d, now);
+    for (const k of keys) if (!m.has(k)) m.set(k, []);
+    return m;
   }
 
   corporateActions(isin: string, c?: CallOptions) {

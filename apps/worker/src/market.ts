@@ -106,6 +106,27 @@ market.get('/candles/:key', async (c) => {
   }
 });
 
+/**
+ * Upstox News API: up to 30 instruments, last 7 days. Edge-cached 10 minutes per key set, so many open tabs cost one
+ * upstream call. A failure is an explicit error (the UI then says "not verified"), never an empty "no news".
+ */
+market.get('/news', async (c) => {
+  const keys = [...new Set((c.req.query('keys') ?? '').split(',').map((k) => k.trim()).filter(Boolean))].sort();
+  if (keys.length === 0 || keys.length > 30 || !keys.every((k) => KEY_RE.test(k))) return c.json({ error: 'bad_keys' }, 400);
+  const cl = await client(c);
+  if (!cl) return noCreds(c);
+  try {
+    const body = await cached(c, 600, async () => {
+      const now = Date.now();
+      const m = await cl.api.news(keys, now, { priority: Priority.SELECTED, maxWaitMs: MAX_WAIT_MS });
+      return { news: Object.fromEntries(m), asof: now, source: 'upstox' };
+    });
+    return c.json(body);
+  } catch (e) {
+    return errorResponse(c, e);
+  }
+});
+
 /** The wss URL is single-use: issue a fresh one for every connect and never cache it. */
 market.get('/feed-url', async (c) => {
   const cl = await client(c);

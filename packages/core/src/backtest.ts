@@ -1,4 +1,4 @@
-import { analyse } from './ichimoku';
+import { analyse, type IchimokuConfig } from './ichimoku';
 import { atr, swings } from './indicators';
 import { DEFAULT_CHARGES, roundTripCharges, type ChargeConfig } from './charges';
 import type { Candle } from './types';
@@ -156,9 +156,9 @@ export function evidenceOf(trades: readonly Trade[], minN = 30): Evidence {
  * The signal profile the desk trades: confirmed bullish on two completed closes, score >= minScore, 0-6% above Kijun,
  * liquidity not Poor (20-day average traded value >= Rs 5 crore). Non-overlapping: after a trade, wait until it has exited.
  */
-export function backtestProfile(candles: readonly Candle[], p: SimParams = DEFAULT_SIM, minScore = 4): Trade[] {
+export function backtestProfile(candles: readonly Candle[], p: SimParams = DEFAULT_SIM, minScore = 4, cfg?: IchimokuConfig, maxExtension = 0.06, maxStopPct = Infinity): Trade[] {
   if (candles.length < 100) return [];
-  const a = analyse(candles);
+  const a = analyse(candles, cfg);
   const hi = candles.map((c) => c.high);
   const lo = candles.map((c) => c.low);
   const cl = candles.map((c) => c.close);
@@ -169,14 +169,18 @@ export function backtestProfile(candles: readonly Candle[], p: SimParams = DEFAU
     if (i < free) continue;
     const s = a.states[i];
     const prev = a.states[i - 1];
-    if (!s || !prev || !s.bullishConditions || !prev.bullishConditions || s.score < minScore || s.kijunDistance < 0 || s.kijunDistance > 0.06) continue;
+    if (!s || !prev || !s.bullishConditions || !prev.bullishConditions || s.score < minScore || s.kijunDistance < 0 || s.kijunDistance > maxExtension) continue;
     let tv = 0;
     for (let k = i - 19; k <= i; k++) tv += candles[k]!.close * candles[k]!.volume;
     if (tv / 20 < 5e7) continue;
     const atrV = atrS[i]!;
     const sw = swings(hi.slice(0, i + 1), lo.slice(0, i + 1), 3).lows.filter((l) => l.index >= i - 30).at(-1)?.price ?? null;
     const kijun = a.ich.kijun[i]!;
-    const t = simulateTrade(candles, i, (entry) => chooseStop(entry, kijun, atrV, sw), p);
+    // Optional stop cap: the Trade Plan refuses setups whose tightest valid stop is too far (NaN = no trade).
+    const t = simulateTrade(candles, i, (entry) => {
+      const s = chooseStop(entry, kijun, atrV, sw);
+      return ((entry - s) / entry) * 100 <= maxStopPct ? s : NaN;
+    }, p);
     if (!t) continue;
     trades.push(t);
     free = i + 1 + t.days; // next signal only after the position is closed

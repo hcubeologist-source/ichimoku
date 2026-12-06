@@ -1,6 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, api } from './api';
-import type { Candle, Evidence, Quote, RegimeResult, SnapshotRow, TradePlan } from '@ichimoku/core';
+import { useMemo } from 'react';
+import type { Candle, Evidence, NewsItem, Quote, RegimeResult, SnapshotRow, TradePlan } from '@ichimoku/core';
+import { useFeedKeys, useLive } from './live';
+
+export type FeedNews = NewsItem & { key: string; sym: string };
 
 export interface SnapshotPayload {
   asof: number;
@@ -10,6 +14,7 @@ export interface SnapshotPayload {
   regime?: RegimeResult | null;
   evidence?: { pooled: Evidence } | null;
   plans?: TradePlan[];
+  news?: FeedNews[];
 }
 
 /** The scanner is a single precomputed read. 8 s hard deadline, then an explicit error with Retry. */
@@ -38,18 +43,50 @@ export function useMarket(): MarketState {
   return { open: !!q.data?.open, tokenValid: code !== 'token_invalid', known: !!q.data };
 }
 
-/** One REST call for up to 100 visible symbols every 10 s; the snapshot itself is never recomputed. */
+/**
+ * Live prices: the shared websocket streams ticks for these keys; one REST call (up to 100 symbols) refreshes OHLC and
+ * volume and is the fallback when the socket is down (every 10 s, or every 30 s while the socket is streaming).
+ * The newer of the two wins for each key, and both pass through the same normaliser.
+ */
 export function useLiveQuotes(keys: string[], enabled: boolean) {
-  const sorted = [...keys].sort().slice(0, 100);
-  return useQuery({
+  const sorted = [...new Set(keys)].sort().slice(0, 100);
+  useFeedKeys(sorted, enabled);
+  const wsOpen = useLive((s) => s.status === 'open');
+  const ws = useLive((s) => s.quotes);
+  const q = useQuery({
     queryKey: ['quotes', sorted.join(',')],
     queryFn: () => api<{ quotes: Quote[]; asof: number }>(`/api/market/quotes?keys=${sorted.map(encodeURIComponent).join(',')}`),
     enabled: enabled && sorted.length > 0,
-    refetchInterval: 10_000,
+    refetchInterval: wsOpen ? 30_000 : 10_000,
     refetchIntervalInBackground: false,
     retry: false,
     staleTime: 5_000,
     placeholderData: (p) => p,
+  });
+  const data = useMemo(() => {
+    if (!enabled) return undefined;
+    const m = new Map((q.data?.quotes ?? []).map((x) => [x.key, x]));
+    for (const k of sorted) {
+      const w = ws[k];
+      const r = m.get(k);
+      if (w && (!r || w.ts >= r.ts)) m.set(k, { ...w, open: w.open ?? r?.open ?? null, high: w.high ?? r?.high ?? null, low: w.low ?? r?.low ?? null, volume: w.volume ?? r?.volume ?? null, prevClose: w.prevClose ?? r?.prevClose ?? null });
+    }
+    if (!m.size && !q.data) return undefined;
+    return { quotes: [...m.values()], asof: Math.max(q.data?.asof ?? 0, ...[...m.values()].map((x) => x.receivedAt)) };
+  }, [q.data, ws, sorted.join(','), enabled]);
+  return { ...q, data, isError: q.isError && !data?.quotes.length };
+}
+
+/** Upstox News API through the worker: up to 30 stocks, 10-minute edge cache. */
+export function useNews(keys: string[], enabled = true) {
+  const sorted = [...new Set(keys)].sort().slice(0, 30);
+  return useQuery({
+    queryKey: ['news', sorted.join(',')],
+    queryFn: () => api<{ news: Record<string, NewsItem[]>; asof: number }>(`/api/market/news?keys=${sorted.map(encodeURIComponent).join(',')}`, { timeoutMs: 10_000 }),
+    enabled: enabled && sorted.length > 0,
+    staleTime: 5 * 60_000,
+    refetchInterval: 10 * 60_000,
+    retry: false,
   });
 }
 
@@ -59,5 +96,10 @@ export interface CandlesPayload {
   partialLast: boolean;
   asof: number;
 }
-export const useCandles = (key: string) =>
-  useQuery({ queryKey: ['candles', key], queryFn: () => api<CandlesPayload>(`/api/market/candles/${encodeURIComponent(key)}`, { timeoutMs: 10_000 }), staleTime: 5 * 60_000, retry: false });
+export const candlesQuery = (key: string, days = 400) => ({
+  queryKey: ['candles', key, days],
+  queryFn: () => api<CandlesPayload>(`/api/market/candles/${encodeURIComponent(key)}?days=${days}`, { timeoutMs: 12_000 }),
+  staleTime: 5 * 60_000,
+  retry: false as const,
+});
+export const useCandles = (key: string, days = 400) => useQuery(candlesQuery(key, days));

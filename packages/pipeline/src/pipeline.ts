@@ -1,6 +1,6 @@
 import {
-  Priority, adjustIfNeeded, backtestProfile, breadthOf, buildPlan, buildSnapshotRow, evidenceOf, regimeOf, buildUniverse, chunk, dropPartial, istDate, parseUpstoxDate, suspiciousGaps,
-  type Candle, type EventCheck, type Evidence, type NewsCheck, type Instrument, type RawInstrument, type RegimeResult, type SnapshotRow, type Trade, type TradePlan,
+  Priority, adjustIfNeeded, chunk as chunkOf, mergeNews, backtestProfile, breadthOf, buildPlan, buildSnapshotRow, evidenceOf, regimeOf, buildUniverse, chunk, dropPartial, istDate, parseUpstoxDate, suspiciousGaps,
+  type Candle, type EventCheck, type NewsItem, type Evidence, type NewsCheck, type Instrument, type RawInstrument, type RegimeResult, type SnapshotRow, type Trade, type TradePlan,
 } from '@ichimoku/core';
 import type { OhlcQuote, UpstoxClient } from '@ichimoku/upstox';
 
@@ -24,9 +24,18 @@ export interface Payload {
   regime?: RegimeResult | null;
   evidence?: { pooled: Evidence } | null;
   plans?: TradePlan[];
+  /** Market feed: latest headlines across plan candidates and the most liquid names, newest first. */
+  news?: FeedNews[];
+}
+export interface FeedNews extends NewsItem {
+  key: string;
+  sym: string;
 }
 export interface Intel {
+  /** Per-stock fallback (Google News RSS). */
   news(name: string, now: number): Promise<NewsCheck>;
+  /** Batched primary source (Upstox News API, 30 keys per call). A missing key in the result means "not read". */
+  newsMany?(keys: string[], now: number): Promise<Map<string, NewsCheck>>;
   events(isin: string, now: number): Promise<EventCheck>;
 }
 export interface Deps {
@@ -184,26 +193,53 @@ export async function runPipeline(d: Deps) {
   let intelCalls = 0;
   const byKey = new Map(universe.map((u) => [u.key, u]));
   const candidates = all.filter((r) => r.score >= 4 && r.liq !== 'POOR').sort((a, b) => b.rank - a.rank).slice(0, d.opts.maxPlans ?? 150);
+
+  // News: Upstox News API covers 30 stocks per call, so every candidate plus the 60 most liquid names cost ~7 calls.
+  const newsByKey = new Map<string, NewsCheck>();
+  const liquid = [...all].sort((a, b) => b.turnoverCr - a.turnoverCr).slice(0, 60);
+  const newsKeys = [...new Set([...candidates, ...liquid].map((r) => r.key))];
+  if (d.intel?.newsMany) {
+    for (const batch of chunkOf(newsKeys, 30)) {
+      try {
+        for (const [k, v] of await d.intel.newsMany(batch, now)) newsByKey.set(k, v);
+      } catch (e) {
+        log(`upstox news batch failed: ${(e as Error).message}`);
+      }
+    }
+    log(`upstox news: ${newsByKey.size}/${newsKeys.length} stocks read, ${[...newsByKey.values()].reduce((a, n) => a + n.items.length, 0)} headlines`);
+  }
+
   for (const r of candidates) {
     const s = store.get(r.key);
     if (!s) continue;
     const t = tradesByKey.get(r.key) ?? [];
     const se = t.length ? { n: t.length, hit5: t.filter((x) => x.reached[5] != null).length / t.length, expectancyPct: t.reduce((a, x) => a + x.netPct, 0) / t.length } : null;
-    const base = { row: r, candles: dropPartial(s.candles, now), regime: regime.regime, evidence, stockEvidence: se };
+    const upNews = newsByKey.get(r.key);
+    const base = { row: r, candles: dropPartial(s.candles, now), regime: regime.regime, evidence, stockEvidence: se, news: upNews ?? null };
     let plan = buildPlan(base);
-    // News/events cost network calls, so look them up only for stocks that pass every other gate (capped).
+    // Events (and the Google fallback for news) cost one call per stock, so only for stocks passing every other gate (capped).
     const eligible = plan && d.intel && intelCalls < (d.opts.maxIntel ?? 60) && plan.gates.every((g) => g.status === 'PASS' || g.id === 'news' || g.id === 'events' || g.id === 'adv');
     if (eligible && d.intel) {
       intelCalls++;
       const inst = byKey.get(r.key);
-      const [news, events] = await Promise.all([d.intel.news(r.name, now), inst ? d.intel.events(inst.isin, now) : Promise.resolve(null)]);
+      const [google, events] = await Promise.all([
+        d.intel.news(r.name, now),
+        inst ? d.intel.events(inst.isin, now) : Promise.resolve(null),
+      ]);
+      // Both sources read: union of headlines (a HIGH from either fails the gate). One read: use it. Neither: UNKNOWN.
+      const news: NewsCheck = upNews && google.ok ? { ok: true, checkedAt: now, items: mergeNews(upNews.items, google.items) } : upNews ?? google;
+      if (news.ok) newsByKey.set(r.key, news);
       plan = buildPlan({ ...base, news, events });
     }
     if (plan) plans.push({ ...plan, evidence: null }); // pooled evidence is shipped once, not per plan
   }
+  const symOf = new Map(all.map((r) => [r.key, r.sym]));
+  const feed: FeedNews[] = [];
+  for (const [key, n] of newsByKey) for (const it of n.items) feed.push({ ...it, key, sym: symOf.get(key) ?? key, summary: it.summary?.slice(0, 280), thumbnail: undefined });
+  feed.sort((a, b) => b.ts - a.ts);
   log(`intel lookups: ${intelCalls}`);
   log(`plans: ${plans.length} (${plans.filter((p) => p.verdict === 'BUY_SETUP').length} BUY SETUP)`);
-  await d.publish({ asof: d.now(), rows: all, complete: true, progress: { done, total: order.length }, stats: { ...stats }, regime, evidence: { pooled: evidence }, plans });
+  await d.publish({ asof: d.now(), rows: all, complete: true, progress: { done, total: order.length }, stats: { ...stats }, regime, evidence: { pooled: evidence }, plans, news: feed.slice(0, 250) });
   log(`done: ${rows.size} rows; ${JSON.stringify(stats)}`);
   return { rows: [...rows.values()], stats };
 }

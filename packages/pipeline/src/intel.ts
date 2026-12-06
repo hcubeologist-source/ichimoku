@@ -1,7 +1,13 @@
-import { eventKindOf, parseNewsRss, parseUpstoxDate, type EventCheck, type NewsCheck, type StockEvent } from '@ichimoku/core';
+import { Priority, eventKindOf, parseNewsRss, parseUpstoxDate, type EventCheck, type NewsCheck, type StockEvent } from '@ichimoku/core';
 import type { UpstoxClient } from '@ichimoku/upstox';
 
 const FETCH_TIMEOUT = 10_000;
+
+/** Upstox News API (primary): 30 keys per call. Throws on failure so the caller marks the whole batch as not read. */
+export async function fetchUpstoxNews(client: Pick<UpstoxClient, 'news'>, keys: string[], now: number): Promise<Map<string, NewsCheck>> {
+  const m = await client.news(keys, now, { priority: Priority.BACKFILL });
+  return new Map([...m].map(([k, items]) => [k, { ok: true, checkedAt: now, items }]));
+}
 
 /** Google News RSS (public feed, no key). Company-name phrase search, last 7 days. A failed fetch is ok:false, never "no news". */
 export async function fetchNews(name: string, now: number, fetchImpl: typeof fetch = fetch): Promise<NewsCheck> {

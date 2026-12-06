@@ -26,6 +26,7 @@ export default defineConfig({
       },
     }),
   ],
-  server: { proxy: { '/api': 'http://localhost:8787' } },
+  // API_PROXY=https://<your-site> previews the UI against a deployed API (read-only market data).
+  server: { proxy: { '/api': { target: process.env.API_PROXY ?? 'http://localhost:8787', changeOrigin: true, ws: false } } },
   build: { chunkSizeWarningLimit: 200 },
 });

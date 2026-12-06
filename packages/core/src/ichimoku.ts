@@ -11,6 +11,12 @@ export interface IchimokuConfig {
   rvolStrong: number; // > this => +1
   rvolOk: number; // > this => +0.5
   volumeAvgPeriod: number;
+  /**
+   * Which cloud price is compared with. 'displaced' (default, classic Hosoda and what every chart draws): the spans
+   * computed `displacement` bars ago, i.e. the cloud plotted under today's candle. 'current': today's spans before
+   * shifting; hugs price in trends and whipsaws far more. Span colour (future cloud) always uses today's spans.
+   */
+  cloudMode: 'displaced' | 'current';
 }
 
 export const DEFAULT_ICHIMOKU: IchimokuConfig = {
@@ -22,6 +28,7 @@ export const DEFAULT_ICHIMOKU: IchimokuConfig = {
   rvolStrong: 1.2,
   rvolOk: 1.0,
   volumeAvgPeriod: 20,
+  cloudMode: 'displaced',
 };
 
 export interface IchimokuSeries {
@@ -109,7 +116,8 @@ export const cloudStateOf = (close: number, a: number, b: number): CloudState =>
 };
 
 /**
- * Score bar `i`. Cloud comparison uses the same-session cloud (spans computed at bar i).
+ * Score bar `i`. Price-vs-cloud uses the cloud chosen by `cfg.cloudMode` (default: the displaced cloud drawn under
+ * bar i); Span A vs B (cloud colour) uses today's spans, i.e. the future cloud.
  *
  * Volume and Kijun-distance points are directional: they add to a bullish read and subtract from a
  * bearish one (mirror), so heavy volume on a falling stock deepens the bearish score rather than
@@ -128,12 +136,15 @@ export function scoreBar(
   const k = ich.kijun[i];
   const a = ich.spanA[i];
   const b = ich.spanB[i];
-  if (!c || [t, k, a, b].some((v) => v === undefined || Number.isNaN(v))) return null;
+  const disp = cfg.cloudMode !== 'current';
+  const ca = disp ? ich.cloudA[i] : a;
+  const cb = disp ? ich.cloudB[i] : b;
+  if (!c || [t, k, a, b, ca, cb].some((v) => v === undefined || Number.isNaN(v))) return null;
   const tk = t!;
   const kj = k!;
   const sa = a!;
   const sb = b!;
-  const cloudState = cloudStateOf(c.close, sa, sb);
+  const cloudState = cloudStateOf(c.close, ca!, cb!);
   const cloud = cloudState === 'ABOVE' ? 2 : cloudState === 'BELOW' ? -2 : 0;
   const tenkanKijun = tk > kj ? 2 : tk < kj ? -1 : 0;
   const spanColour = sa > sb ? 1 : sa < sb ? -1 : 0;
@@ -151,8 +162,8 @@ export function scoreBar(
     parts,
     band: bandOf(score),
     cloudState,
-    cloudTop: Math.max(sa, sb),
-    cloudBottom: Math.min(sa, sb),
+    cloudTop: Math.max(ca!, cb!),
+    cloudBottom: Math.min(ca!, cb!),
     kijunDistance: dist,
     bullishConditions: cloudState === 'ABOVE' && tk > kj && sa > sb,
     bearishConditions: cloudState === 'BELOW' && tk < kj && sa < sb,
@@ -165,6 +176,16 @@ export interface CrossEvent {
   date: string;
   kind: 'PRICE_CLOUD' | 'PRICE_KIJUN' | 'TENKAN_KIJUN' | 'CHIKOU_PRICE' | 'SPAN_AB';
   direction: 'BULL' | 'BEAR';
+  /** Classic strength by where the cross happens vs the cloud: bullish above = STRONG, inside = NEUTRAL, below = WEAK (mirrored for bearish). Null for the cloud breakout itself. */
+  strength: 'STRONG' | 'NEUTRAL' | 'WEAK' | null;
+  close: number;
+}
+
+/** Most recent event of each kind, newest first: the one-line-per-signal summary charting sites show. */
+export function latestSignals(events: readonly CrossEvent[]): CrossEvent[] {
+  const m = new Map<string, CrossEvent>();
+  for (const e of events) m.set(e.kind, e);
+  return [...m.values()].sort((a, b) => b.index - a.index);
 }
 
 export interface Analysis {
@@ -233,8 +254,11 @@ export function crossEvents(
 ): CrossEvent[] {
   const out: CrossEvent[] = [];
   const d = cfg.displacement;
-  const push = (i: number, kind: CrossEvent['kind'], direction: CrossEvent['direction']) =>
-    out.push({ index: i, date: candles[i]!.date, kind, direction });
+  const push = (i: number, kind: CrossEvent['kind'], direction: CrossEvent['direction']) => {
+    const st = states[i]!.cloudState;
+    const strength = kind === 'PRICE_CLOUD' ? null : st === 'INSIDE' ? 'NEUTRAL' : (st === 'ABOVE') === (direction === 'BULL') ? 'STRONG' : 'WEAK';
+    out.push({ index: i, date: candles[i]!.date, kind, direction, strength, close: candles[i]!.close });
+  };
   for (let i = 1; i < candles.length; i++) {
     const s = states[i];
     const p = states[i - 1];

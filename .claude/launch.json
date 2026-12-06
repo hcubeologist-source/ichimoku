@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "web-live-api", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "-w", "apps/web", "--", "--port", "5173", "--strictPort"], "port": 5173, "env": { "API_PROXY": "https://ichimoku.hcubist.com" } }
+  ]
+}

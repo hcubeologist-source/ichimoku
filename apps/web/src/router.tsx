@@ -2,17 +2,21 @@ import { useEffect } from 'react';
 import { Link, Outlet, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
 import { ModeBadge, ReconnectBanner } from './components';
 import { Desk } from './Desk';
+import { Lab } from './Lab';
+import { News } from './News';
+import { Portfolio } from './Portfolio';
 import { Scanner } from './Scanner';
 import { Settings } from './Settings';
 import { Stock } from './Stock';
 import { useUI } from './store';
-import { Empty, Icons } from './ui';
+import { Icons } from './ui';
 
 const NAV = [
   { to: '/', label: 'Desk', icon: Icons.desk },
   { to: '/scanner', label: 'Scanner', icon: Icons.scanner },
+  { to: '/news', label: 'News', icon: Icons.news },
+  { to: '/portfolio', label: 'Paper', icon: Icons.portfolio },
   { to: '/lab', label: 'Lab', icon: Icons.lab },
-  { to: '/portfolio', label: 'Portfolio', icon: Icons.portfolio },
   { to: '/settings', label: 'Settings', icon: Icons.settings },
 ] as const;
 
@@ -34,7 +38,7 @@ function Shell() {
         </div>
         <nav aria-label="Primary" className="flex flex-col gap-1">
           {NAV.map((n) => (
-            <Link key={n.to} to={n.to} className={`flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium ${linkCls}`}>{n.icon}{n.label}</Link>
+            <Link key={n.to} to={n.to} activeOptions={{ exact: n.to === '/' }} className={`flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium ${linkCls}`}>{n.icon}{n.label}</Link>
           ))}
         </nav>
         <div className="mt-auto space-y-3 px-1 pt-6">
@@ -58,9 +62,9 @@ function Shell() {
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 sm:px-6 sm:py-8"><Outlet /></main>
       </div>
 
-      <nav aria-label="Primary mobile" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-line bg-bg/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
+      <nav aria-label="Primary mobile" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-6 border-t border-line bg-bg/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
         {NAV.map((n) => (
-          <Link key={n.to} to={n.to} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${linkCls} [&.active]:bg-transparent`}>{n.icon}{n.label}</Link>
+          <Link key={n.to} to={n.to} activeOptions={{ exact: n.to === '/' }} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${linkCls} [&.active]:bg-transparent`}>{n.icon}{n.label}</Link>
         ))}
       </nav>
     </div>
@@ -75,8 +79,9 @@ const routeTree = root.addChildren([
   page('/scanner', Scanner),
   page('/stock/$key', Stock),
   page('/settings', Settings),
-  page('/lab', () => <Empty title="Strategy lab">The rule builder and equity-curve view are not built yet. The backtester engine and its evidence already power every Trade Plan.</Empty>),
-  page('/portfolio', () => <Empty title="Portfolio & journal">Holdings, paper trades and the trade journal arrive in a later phase.</Empty>),
+  page('/news', News),
+  page('/lab', Lab),
+  page('/portfolio', Portfolio),
 ]);
 
 export const router = createRouter({ routeTree });

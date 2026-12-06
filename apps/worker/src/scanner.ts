@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { istDate, type Evidence, type RegimeResult, type SnapshotRow, type TradePlan } from '@ichimoku/core';
+import { istDate, type Evidence, type NewsItem, type RegimeResult, type SnapshotRow, type TradePlan } from '@ichimoku/core';
 import { timingSafeEqual } from './crypto';
 import type { AppEnv } from './env';
 
@@ -12,6 +12,7 @@ interface Stored {
   regime?: RegimeResult | null;
   evidence?: { pooled: Evidence } | null;
   plans?: TradePlan[];
+  news?: (NewsItem & { key: string; sym: string })[];
 }
 
 const MAX_BYTES = 1_900_000; // D1 row limit is 2 MB
@@ -41,7 +42,7 @@ const validRow = (r: unknown): r is SnapshotRow => {
  */
 export function mergeSnapshot(existing: Stored | null, incoming: Stored): Stored {
   // Regime/evidence/plans arrive only with the final publish: partial publishes keep the previous ones.
-  const extras = { regime: incoming.regime ?? existing?.regime, evidence: incoming.evidence ?? existing?.evidence, plans: incoming.plans ?? existing?.plans };
+  const extras = { regime: incoming.regime ?? existing?.regime, evidence: incoming.evidence ?? existing?.evidence, plans: incoming.plans ?? existing?.plans, news: incoming.news ?? existing?.news };
   if (incoming.complete || !existing) return { ...incoming, ...extras };
   const byKey = new Map(existing.rows.map((r) => [r.key, r]));
   for (const r of incoming.rows) byKey.set(r.key, r);
@@ -74,7 +75,8 @@ internal.post('/ingest', async (c) => {
   if (!body || !Array.isArray(body.rows) || !Number.isFinite(body.asof)) return c.json({ error: 'bad_payload' }, 400);
   const rows = body.rows.filter(validRow);
   const incoming: Stored = { asof: body.asof, rows, complete: !!body.complete, progress: body.progress, stats: body.stats ?? {},
-    regime: body.regime ?? undefined, evidence: body.evidence ?? undefined, plans: Array.isArray(body.plans) ? body.plans : undefined };
+    regime: body.regime ?? undefined, evidence: body.evidence ?? undefined, plans: Array.isArray(body.plans) ? body.plans : undefined,
+    news: Array.isArray(body.news) ? body.news.filter((n) => n && typeof n.title === 'string' && typeof n.key === 'string').slice(0, 300) : undefined };
   await c.env.DB.prepare(CREATE).run(); // self-healing: no manual migration needed
   const merged = mergeSnapshot(await readSnapshot(c.env.DB), incoming);
   const value = JSON.stringify(merged);

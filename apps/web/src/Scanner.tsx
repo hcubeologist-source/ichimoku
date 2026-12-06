@@ -73,7 +73,7 @@ function WhySheet({ r, onClose }: { r: SnapshotRow; onClose: () => void }) {
             </li>
           ))}
         </ul>
-        <p className="mt-2 text-xs text-muted">Sector strength and market regime are added when the Trade Plan engine ships.</p>
+        <p className="mt-2 text-xs text-muted">Market regime, evidence and news are applied in the Trade Plan gates, not here. Sector strength is not used: Upstox's instrument data has no sector field.</p>
         <button onClick={onClose} className="mt-3 min-h-11 w-full rounded-xl border border-line">Close</button>
       </div>
     </div>
@@ -131,6 +131,9 @@ export function Scanner() {
         </select>
         <Toggle on={filters.confirmedOnly} onClick={() => setFilters({ confirmedOnly: !filters.confirmedOnly })}>Confirmed only</Toggle>
         <Toggle on={filters.liq.length === 2} onClick={() => setFilters({ liq: filters.liq.length === 2 ? [] : ['GOOD', 'OKAY'] })}>Hide poor liquidity</Toggle>
+        <Toggle on={filters.fresh} onClick={() => setFilters({ fresh: !filters.fresh })}>Fresh ≤5d</Toggle>
+        <Toggle on={filters.volSurge} onClick={() => setFilters({ volSurge: !filters.volSurge })}>Volume surge</Toggle>
+        <Toggle on={filters.nearKijun} onClick={() => setFilters({ nearKijun: !filters.nearKijun })}>Near Kijun</Toggle>
         <Toggle on={filters.watchlistOnly} onClick={() => setFilters({ watchlistOnly: !filters.watchlistOnly })}>★ Watchlist</Toggle>
         <button onClick={resetFilters} className="min-h-11 px-2 text-sm text-muted underline">Reset</button>
       </div>

@@ -1,11 +1,11 @@
 import { useMemo } from 'react';
 import { Link } from '@tanstack/react-router';
-import { allocate, DEFAULT_ALLOC, effectiveVerdict, type Quote, type TradePlan } from '@ichimoku/core';
+import { allocate, DEFAULT_ALLOC, effectiveVerdict, rankByEdge, type Quote, type TradePlan } from '@ichimoku/core';
 import { ApiError } from './api';
 import { ErrorBlock, FreshnessBadge } from './components';
 import { useLiveQuotes, useMarket, useSnapshot } from './data';
 import { BAND_LABEL, ago, arrow, lakhCrore, pct, rupees, rupees0, tone } from './format';
-import { PlanCard } from './PlanCard';
+import { PlanCard, VerdictChip } from './PlanCard';
 import { useUI } from './store';
 import { Card, Chip, Empty, SectionTitle, Skeleton, Stat } from './ui';
 
@@ -95,7 +95,8 @@ export function Desk() {
     // What stops the WATCH list from becoming BUY: count failing / unverified gates, most common first.
     const blockers = new Map<string, number>();
     for (const p of watch) for (const g of p.gates) if (g.status !== 'PASS' && g.id !== 'adv') blockers.set(g.label, (blockers.get(g.label) ?? 0) + 1);
-    return { verdicts, buys, watch, alloc, blockers: [...blockers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4) };
+    const odds = rankByEdge(d.plans.filter((p) => vOf(p) !== 'NO_TRADE'), d.evidence?.pooled, vOf).slice(0, 10);
+    return { verdicts, buys, watch, alloc, odds, blockers: [...blockers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4) };
   }, [d, settings]);
 
   if (snap.isLoading) return <div className="space-y-4"><Skeleton className="h-28" /><Skeleton className="h-24" /><Skeleton className="h-64" /></div>;
@@ -173,6 +174,31 @@ export function Desk() {
           <div className="grid gap-4 lg:grid-cols-2">{view.buys.slice(0, 10).map((p) => <PlanCard key={p.key} plan={p} evidence={d!.evidence?.pooled} compact />)}</div>
         )}
       </section>
+
+      {view && view.odds.length > 0 && (
+        <Card>
+          <SectionTitle aside="buy setups first, then by expected net return">Best odds</SectionTitle>
+          <div className="overflow-x-auto">
+            <table className="num w-full min-w-[600px] text-sm">
+              <thead><tr className="label text-left"><th className="py-1">Stock</th><th>Verdict</th><th title="Share of similar past signals that reached +5% before the stop">Hit +5% first</th><th>Avg net / trade</th><th>Net R:R</th><th>Evidence</th><th>Relevance</th></tr></thead>
+              <tbody>
+                {view.odds.map((p) => (
+                  <tr key={p.key} className="border-t border-line">
+                    <td className="py-2 font-semibold"><Link to="/stock/$key" params={{ key: p.key }} className="hover:underline">{p.sym}</Link></td>
+                    <td><VerdictChip v={view.verdicts[p.key] as TradePlan['verdict']} /></td>
+                    <td>{p.edge.pT1 === null ? '—' : `${(p.edge.pT1 * 100).toFixed(0)}%`}</td>
+                    <td className={(p.edge.evPct ?? 0) > 0 ? 'text-bull' : 'text-bear'}>{pct(p.edge.evPct)}</td>
+                    <td>{p.rrNet.toFixed(2)}</td>
+                    <td className="text-xs text-muted">{p.edge.nStock} own · {p.edge.confidence.toLowerCase()}</td>
+                    <td>{p.rank}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-2 text-xs text-muted">Historical frequencies for the desk's exact rule (each stock's own record blended with all stocks'), net of charges. They describe the past, not a guarantee. A WATCH stays a WATCH until its blockers clear.</p>
+        </Card>
+      )}
 
       {view && view.alloc.lines.length > 0 && (
         <Card>

@@ -44,10 +44,10 @@ Indicators (SMA/EMA, RSI, MACD, Stoch, ADX/DI, ATR, Bollinger, Donchian, VWAP, O
 2. `core` indicators + Ichimoku + tests. *(done; pandas-ta golden fixtures still open)*
 3. Upstox: OAuth (state-validated), analytics token, instrument master, candles V3, quote normaliser, feed URL, priority queue. *(done except the browser-side websocket + protobuf decoder, see addendum)*
 4. Pipeline (GitHub Actions) + snapshots + scanner + chart + stock page. *(done; pipeline untested against live Upstox)*
-5. Backtester, regime, sector, trade plan, evidence, allocation, Desk.
-6. News, events, alerts.
-7. Portfolio, journal, paper trading, settings.
-8. Gateway + live ordering (flag off; Cloudflare Access first).
+5. Backtester, regime, trade plan, evidence, allocation, Desk. *(done; sector not available in Upstox data)*
+6. News (Upstox News API + Google fallback), events, alerts. *(done)*
+7. Paper trading, journal, Lab, News page, indicators, best-odds ranking, live websocket. *(done)*
+8. Gateway + live ordering. *(deferred: owner does not want order placing for now)*
 9. Perf, a11y, security, screenshots at 375/1440.
 
 Each phase: typecheck, lint, test, build, commit, short report.
@@ -97,4 +97,4 @@ Free-plan limits that shaped the design (from Cloudflare docs, verify in the das
 
 **Adjustment policy:** Upstox ratio strings are ambiguous, so `adjustIfNeeded` only adjusts when the price gap across the ex-date matches a candidate factor, and reports skipped actions. Whether Upstox daily candles arrive pre-adjusted can only be confirmed with real data; the first pipeline run logs the verdict per action.
 
-**Still open from phase 3:** browser websocket client with protobuf decoding (needs Upstox's `.proto`; fetch it from the docs when building) and a fixture recorded from a real response.
+**Phase 3 websocket:** done. `core/feed.ts` decodes MarketDataFeed V3 (FeedResponse/Feed/LTPC/FullFeed/MarketInfo) without a protobuf library; subscriptions are binary UTF-8 JSON frames (mode `full` for OHLC + volume); verified against the real feed.

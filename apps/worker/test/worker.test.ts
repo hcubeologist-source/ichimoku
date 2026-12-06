@@ -93,6 +93,19 @@ describe('market routes', () => {
     expect(j.quotes[0]).toMatchObject({ key: 'NSE_EQ|INE009A01021' });
     expect(j.quotes[0]!.changePct).toBeCloseTo(10);
   });
+  it('news: validates up to 30 keys and returns per-key headlines', async () => {
+    expect((await req('/api/market/news?keys=' + Array.from({ length: 31 }, (_, i) => `NSE_EQ%7CK${i}`).join(','), undefined, live)).status).toBe(400);
+    let url = '';
+    vi.stubGlobal('fetch', async (u: string) => {
+      url = u;
+      return Response.json({ status: 'success', data: { 'NSE_EQ|INE009A01021': [{ heading: 'Infosys wins deal', article_link: 'https://upstox.com/news/a', published_time: Date.now() - 1000 }] } });
+    });
+    const r = await req('/api/market/news?keys=NSE_EQ%7CINE009A01021,NSE_EQ%7CINE002A01018', undefined, live);
+    expect(url).toContain('/v2/news?category=instrument_keys');
+    const j = (await r.json()) as { news: Record<string, { title: string }[]> };
+    expect(j.news['NSE_EQ|INE009A01021']![0]!.title).toBe('Infosys wins deal');
+    expect(j.news['NSE_EQ|INE002A01018']).toEqual([]);
+  });
   it('maps an expired token to 401 token_invalid', async () => {
     vi.stubGlobal('fetch', async () => new Response('{}', { status: 401 }));
     const r = await req('/api/market/status', undefined, live);

@@ -25,6 +25,9 @@ export function buildItems(rows: readonly SnapshotRow[], f: Filters, watchlist: 
       (f.exchange === 'ALL' || r.ex === f.exchange) &&
       (f.liq.length === 0 || f.liq.includes(r.liq)) &&
       (!f.confirmedOnly || r.conf === 1) &&
+      (!f.fresh || (r.age > 0 && r.age <= 5)) &&
+      (!f.volSurge || r.rvol > 1.5) &&
+      (!f.nearKijun || (r.kijunPct >= 0 && r.kijunPct <= 2)) &&
       (!q || r.sym.toLowerCase().includes(q) || r.name.toLowerCase().includes(q)),
   );
   const out: Item[] = [];

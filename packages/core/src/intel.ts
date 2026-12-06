@@ -12,6 +12,8 @@ export interface NewsItem {
   severity: Severity;
   /** The keyword that triggered HIGH/WATCH, shown so the classification is explainable. */
   why: string | null;
+  summary?: string;
+  thumbnail?: string;
 }
 export interface NewsCheck {
   /** false when the feed could not be read: the gate must then stay UNKNOWN. */
@@ -86,6 +88,70 @@ export function parseNewsRss(xml: string, now: number, maxAgeDays = 7, limit = 1
     if (out.length >= limit) break;
   }
   return out.sort((a, b) => b.ts - a.ts);
+}
+
+interface RawUpstoxNews {
+  heading?: unknown;
+  summary?: unknown;
+  thumbnail?: unknown;
+  article_link?: unknown;
+  published_time?: unknown;
+}
+
+const str = (x: unknown) => (typeof x === 'string' ? x.trim() : '');
+
+/**
+ * Upstox News API (`GET /v2/news?category=instrument_keys`): `data` is an object keyed by instrument key whose
+ * values are arrays of articles (the docs' table says array; the sample shows the keyed object, and both are
+ * accepted here). Only the last 7 days are served. Classification uses the heading only: summaries mention
+ * peers and the wider market, which would cause false HIGH flags.
+ */
+export function parseUpstoxNews(data: unknown, now: number, maxAgeDays = 7, limit = 12): Map<string, NewsItem[]> {
+  const out = new Map<string, NewsItem[]>();
+  const add = (key: string, rows: unknown) => {
+    if (!Array.isArray(rows)) return;
+    const list = out.get(key) ?? [];
+    for (const r of rows as RawUpstoxNews[]) {
+      const title = str(r?.heading);
+      const ts = typeof r?.published_time === 'number' ? r.published_time : Number(r?.published_time);
+      if (!title || !Number.isFinite(ts) || now - ts > maxAgeDays * 86_400_000 || ts - now > 86_400_000) continue;
+      const url = str(r.article_link);
+      let source = 'Upstox';
+      try {
+        const host = url ? new URL(url).hostname.replace(/^www\./, '') : '';
+        if (host && !/(^|\.)upstox\.com$/.test(host)) source = host;
+      } catch {
+        /* keep default */
+      }
+      if (list.some((x) => x.title === title)) continue;
+      list.push({ title, source, ts, url, ...classifyHeadline(title), summary: str(r.summary) || undefined, thumbnail: str(r.thumbnail) || undefined });
+    }
+    out.set(key, list.sort((a, b) => b.ts - a.ts).slice(0, limit));
+  };
+  if (Array.isArray(data)) {
+    // Table form: an array of objects keyed by instrument, or flat articles carrying an instrument_key.
+    for (const e of data as Record<string, unknown>[]) {
+      if (e && typeof e === 'object' && typeof e.instrument_key === 'string') add(e.instrument_key, [e]);
+      else if (e && typeof e === 'object') for (const [k, v] of Object.entries(e)) add(k, v);
+    }
+  } else if (data && typeof data === 'object') {
+    for (const [k, v] of Object.entries(data as Record<string, unknown>)) add(k, v);
+  }
+  return out;
+}
+
+/** Merge two news lists (e.g. Upstox + Google), dropping near-duplicate headlines, newest first. */
+export function mergeNews(a: readonly NewsItem[], b: readonly NewsItem[], limit = 12): NewsItem[] {
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 60);
+  const seen = new Set<string>();
+  const out: NewsItem[] = [];
+  for (const x of [...a, ...b].sort((p, q) => q.ts - p.ts)) {
+    const k = norm(x.title);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(x);
+  }
+  return out.slice(0, limit);
 }
 
 export function eventKindOf(text: string): EventKind {

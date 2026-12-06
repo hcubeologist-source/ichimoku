@@ -97,4 +97,29 @@ describe('pipeline', () => {
     expect(stored.adjusted).toHaveLength(1);
     expect(Math.abs(stored.candles[399]!.close / stored.candles[400]!.close - 1)).toBeLessThan(0.1);
   });
+  it('reads news in batches of 30 from Upstox and ships a market news feed', async () => {
+    const h = harness();
+    const batches: number[] = [];
+    const intel = {
+      news: async () => ({ ok: false, checkedAt: NOW, items: [] }),
+      newsMany: async (keys: string[]) => (batches.push(keys.length), new Map(keys.map((k) => [k, { ok: true, checkedAt: NOW, items: [{ title: `${k} wins order`, source: 'Upstox', ts: NOW - 1000, url: 'u', severity: 'INFO' as const, why: null }] }]))),
+      events: async () => ({ ok: true, checkedAt: NOW, events: [], coversResults: false }),
+    };
+    await runPipeline({ ...h.deps(), intel });
+    expect(batches.length).toBeGreaterThan(0);
+    expect(batches.every((n) => n <= 30)).toBe(true);
+    const p = h.payloads.at(-1)!;
+    expect(p.news!.length).toBeGreaterThan(0);
+    expect(p.news![0]).toMatchObject({ sym: expect.any(String), key: expect.any(String) });
+  });
+  it('a failed Upstox news batch leaves the news gate UNKNOWN, never PASS', async () => {
+    const h = harness();
+    const intel = {
+      news: async () => ({ ok: false, checkedAt: NOW, items: [] }),
+      newsMany: async () => { throw new Error('boom'); },
+      events: async () => ({ ok: false, checkedAt: NOW, events: [], coversResults: false }),
+    };
+    await runPipeline({ ...h.deps(), intel });
+    for (const plan of h.payloads.at(-1)!.plans!) expect(plan.gates.find((g) => g.id === 'news')!.status).toBe('UNKNOWN');
+  });
 });

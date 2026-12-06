@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router';
-import { effectiveVerdict, sizePlan, type Evidence, type Gate, type TradePlan, type Verdict } from '@ichimoku/core';
+import { edgeOf, effectiveVerdict, sizePlan, type Edge, type Evidence, type Gate, type TradePlan, type Verdict } from '@ichimoku/core';
+import { PaperButton } from './PaperButton';
 import { lakhCrore, pct, rupees, rupees0 } from './format';
 import { useUI } from './store';
 import { Card, Chip, Stat } from './ui';
@@ -27,6 +28,18 @@ export function EvidenceLine({ e, stock }: { e: Evidence | null | undefined; sto
       <b className={a.expectancyPct > 0 ? 'text-bull' : 'text-bear'}>{pct(a.expectancyPct)}</b> after costs · avg drawdown {pct(a.avgMaePct, 1)}
       {e.outOfSample.n >= 10 && <> · out-of-sample ({e.outOfSample.n}) {pct(e.outOfSample.expectancyPct)}</>}
       {stock && stock.n > 0 && <> · this stock: {stock.n} trades, +5% hit {(stock.hit5 * 100).toFixed(0)}%</>}
+    </p>
+  );
+}
+
+/** Historical odds for this rule on this stock, shrunk toward the pooled record. A frequency, never a promise. */
+export function OddsLine({ edge }: { edge: Edge }) {
+  if (edge.pT1 === null) return null;
+  const conf = { HIGH: 'text-fg', MEDIUM: 'text-fg', LOW: 'text-warn' }[edge.confidence];
+  return (
+    <p className="num text-xs text-muted">
+      Odds: <b className={conf}>{(edge.pT1 * 100).toFixed(0)}%</b> of similar signals reached +5% before the stop · avg net <b className={(edge.evPct ?? 0) > 0 ? 'text-bull' : 'text-bear'}>{pct(edge.evPct)}</b> per trade
+      {' '}({edge.basis === 'stock+pooled' ? `${edge.nStock} on this stock, blended with ${edge.nPooled.toLocaleString('en-IN')} pooled` : `${edge.nPooled.toLocaleString('en-IN')} pooled`}; {edge.confidence.toLowerCase()} confidence)
     </p>
   );
 }
@@ -107,7 +120,7 @@ export function PlanCard({ plan, evidence, compact = false }: { plan: TradePlan;
         <p className="mt-1 text-xs text-muted">Exit on target or stop; time stop after {plan.holdSessions} sessions; after T1 move the stop to cost. Charges included.</p>
       </div>
 
-      <div className="mt-3"><EvidenceLine e={evidence} stock={plan.stockEvidence} /></div>
+      <div className="mt-3 space-y-1"><OddsLine edge={edgeOf(plan, evidence)} /><EvidenceLine e={evidence} stock={plan.stockEvidence} /></div>
 
       {compact ? (
         <div className="mt-3 flex flex-wrap gap-1.5">
@@ -120,6 +133,7 @@ export function PlanCard({ plan, evidence, compact = false }: { plan: TradePlan;
           <div className="mt-4"><div className="label mb-2">News and events</div><Intel plan={plan} /></div>
         </>
       )}
+      <div className="mt-3 flex flex-wrap gap-2"><PaperButton plan={plan} /></div>
     </Card>
   );
 }

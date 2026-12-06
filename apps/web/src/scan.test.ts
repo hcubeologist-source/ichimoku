@@ -25,5 +25,7 @@ describe('scanner items', () => {
     expect(syms({ search: 'hig' })).toEqual(['HIGH']);
     expect(syms({ watchlistOnly: true }, ['NSE_EQ|BEAR'])).toEqual(['BEAR']);
     expect(syms({ bands: ['STRONG_BEARISH'] })).toEqual(['BEAR']);
+    expect(syms({ volSurge: true })).toEqual([]);
+    expect(syms({ fresh: true, nearKijun: true })).toEqual(['HIGH', 'LOW', 'POOR', 'WATCH']);
   });
 });

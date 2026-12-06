@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from './api';
 import { UpstoxConnection } from './components';
+import { useLive } from './live';
 import { ago } from './format';
 import { useUI } from './store';
 import { Card, Chip, Icons, SectionTitle } from './ui';
@@ -29,6 +30,7 @@ function NumberField({ label, hint, value, onChange, step = 1, min = 0, suffix }
 export function Settings() {
   const { settings, setSettings } = useUI();
   const h = useQuery({ queryKey: ['health-full'], queryFn: () => api<HealthFull>('/api/health'), retry: 0 });
+  const live = useLive();
   return (
     <div className="space-y-5">
       <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
@@ -40,7 +42,7 @@ export function Settings() {
           <NumberField label="Risk per trade" value={settings.riskPct} step={0.05} suffix="% of capital" onChange={(riskPct) => setSettings({ riskPct })} hint="Loss if the stop is hit (incl. charges)." />
           <NumberField label="Max per position" value={settings.maxPositionPct} step={1} suffix="% of capital" onChange={(maxPositionPct) => setSettings({ maxPositionPct })} />
         </div>
-        <p className="mt-4 text-xs text-muted">Gate thresholds (stop cap 3.5%, targets +5% / +7%, extension 6%, minimum R:R 1.5, 30-trade evidence minimum) are fixed in the daily pipeline for now and shown on every plan.</p>
+        <p className="mt-4 text-xs text-muted">Price vs cloud uses the standard Ichimoku cloud (spans displaced 26 sessions, as drawn on every chart); cloud colour uses the future cloud. Gate thresholds (stop cap 3.5%, targets +5% / +7%, extension 6%, minimum R:R 1.5, 30-trade evidence minimum) are fixed in the daily pipeline for now and shown on every plan.</p>
       </Card>
 
       <Card>
@@ -74,6 +76,7 @@ export function Settings() {
             <li className="flex items-center justify-between"><span>Mode</span>{h.data.mode === 'live' ? <Chip tone="bull">● live</Chip> : <Chip tone="warn">demo</Chip>}</li>
             <li className="flex items-center justify-between"><span>Database</span>{h.data.d1 === 'ok' ? <Chip tone="bull">✔ ok</Chip> : <Chip tone="bear">✖ {h.data.d1}</Chip>}</li>
             <li className="flex items-center justify-between"><span>Market-data token</span><Chip>{h.data.token.source}</Chip></li>
+            <li className="flex items-center justify-between"><span>Live price stream (websocket)</span><Chip tone={live.status === 'open' ? 'bull' : live.status === 'unavailable' ? 'bear' : 'muted'}>{live.status === 'open' ? `● streaming ${live.subscribed}` : live.status}{live.lastTick ? ` · tick ${ago(live.lastTick)}` : ''}</Chip></li>
             <li className="flex items-center justify-between"><span>Last snapshot written</span>{h.data.snapshotAsOf ? <Chip tone={Date.now() - h.data.snapshotAsOf > 36 * 3600_000 ? 'warn' : 'bull'}>{ago(h.data.snapshotAsOf)}</Chip> : <Chip tone="warn">never</Chip>}</li>
           </ul>
         )}

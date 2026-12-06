@@ -1,17 +1,21 @@
 import { Suspense, lazy, useMemo } from 'react';
 import { Link, useParams } from '@tanstack/react-router';
-import { analyse, dropPartial, type CrossEvent, type ScoreParts } from '@ichimoku/core';
+import { analyse, dropPartial, indicatorPanel, latestSignals, mergeNews, type CrossEvent, type ScoreParts } from '@ichimoku/core';
 import { ApiError } from './api';
 import { ErrorBlock, FreshnessBadge } from './components';
-import { useCandles, useLiveQuotes, useMarket, useSnapshot } from './data';
+import { useCandles, useLiveQuotes, useMarket, useNews, useSnapshot } from './data';
+import { NewsRow } from './News';
 import { BAND_LABEL, arrow, pct, rupees, tone } from './format';
 import { PlanCard } from './PlanCard';
-import { Card } from './ui';
+import { Card, Chip } from './ui';
 
 // Chart code (lightweight-charts) is only downloaded when a stock page opens.
 const Chart = lazy(() => import('./Chart'));
 
-const EVENT = { PRICE_CLOUD: 'Price / cloud', PRICE_KIJUN: 'Price / Kijun', TENKAN_KIJUN: 'Tenkan / Kijun', CHIKOU_PRICE: 'Chikou / price', SPAN_AB: 'Span A / B' } as const;
+const EVENT = { PRICE_CLOUD: 'Kumo breakout', PRICE_KIJUN: 'Kijun sen cross', TENKAN_KIJUN: 'Tenkan / Kijun cross', CHIKOU_PRICE: 'Chikou span cross', SPAN_AB: 'Senkou span cross' } as const;
+const STRENGTH = { STRONG: 'Strong', NEUTRAL: 'Neutral', WEAK: 'Weak' } as const;
+const LEAN = { BULL: { c: 'text-bull', i: '▲' }, BEAR: { c: 'text-bear', i: '▼' }, NEUTRAL: { c: 'text-muted', i: '■' }, CAUTION: { c: 'text-warn', i: '◐' } } as const;
+const label = (e: CrossEvent) => (e.direction === 'BEAR' && e.kind === 'PRICE_CLOUD' ? 'Kumo breakdown' : EVENT[e.kind]);
 const PARTS: [keyof ScoreParts, string][] = [['cloud', 'Close vs cloud'], ['tenkanKijun', 'Tenkan vs Kijun'], ['spanColour', 'Span A vs B'], ['volume', 'Volume vs 20-day avg'], ['kijunDistance', 'Distance from Kijun']];
 
 export function Stock() {
@@ -23,11 +27,12 @@ export function Stock() {
   const row = snap.data?.rows.find((r) => r.key === key);
   const quote = live.data?.quotes.find((q) => q.key === key);
   const plan = snap.data?.plans?.find((p) => p.key === key);
+  const news = useNews([key]);
 
   const analysis = useMemo(() => {
     if (!candles.data) return null;
     const done = dropPartial(candles.data.candles, Date.now());
-    return done.length >= 80 ? { done, a: analyse(done) } : { done, a: null };
+    return done.length >= 80 ? { done, a: analyse(done), ind: indicatorPanel(done) } : { done, a: null, ind: null };
   }, [candles.data]);
 
   const Header = (
@@ -50,7 +55,8 @@ export function Stock() {
   if (candles.isError) return <div>{Header}<ErrorBlock code={candles.error instanceof ApiError ? candles.error.code : 'network'} onRetry={() => candles.refetch()} /></div>;
   if (!analysis?.a) return <div>{Header}<p className="rounded-xl border border-line p-4 text-muted">Not enough completed daily history ({analysis?.done.length ?? 0} bars; need 80) for an Ichimoku read.</p></div>;
 
-  const { a, done } = analysis;
+  const { a, done, ind } = analysis;
+  const headlines = mergeNews(news.data?.news[key] ?? [], plan?.news?.items ?? [], 15);
   const last = a.last!;
   return (
     <div className="space-y-4">
@@ -73,25 +79,76 @@ export function Stock() {
             ))}
           </tbody>
         </table>
-        <p className="mt-2 text-xs text-muted">Cloud: {last.cloudState.toLowerCase()} · {last.kijunDistance >= 0 ? '+' : ''}{(last.kijunDistance * 100).toFixed(1)}% from Kijun</p>
+        <p className="mt-2 text-xs text-muted">Price vs the standard (displaced) cloud: {last.cloudState.toLowerCase()} · {last.kijunDistance >= 0 ? '+' : ''}{(last.kijunDistance * 100).toFixed(1)}% from Kijun</p>
       </section>
 
-      <section aria-labelledby="jr" className="rounded-xl border border-line p-4">
-        <h3 id="jr" className="font-semibold">Setup journey</h3>
-        {a.journey ? (
-          <p className="text-sm text-fg">
-            {a.journey.direction === 'BULL' ? 'Bullish' : 'Bearish'} conditions started {a.journey.startDate} at {rupees(a.journey.startClose)}, held {a.journey.tenure} sessions,{' '}
-            <span className={tone(a.journey.moveSinceStart)}>{pct(a.journey.moveSinceStart * 100)} since</span>.
-          </p>
-        ) : <p className="text-sm text-muted">No active directional setup.</p>}
-        <ol className="mt-2 space-y-1 text-sm">
-          {[...a.events].slice(-10).reverse().map((e: CrossEvent) => (
-            <li key={`${e.index}-${e.kind}`} className="flex gap-2">
-              <span className="w-24 text-muted">{e.date}</span>
-              <span className={e.direction === 'BULL' ? 'text-bull' : 'text-bear'}>{e.direction === 'BULL' ? '▲' : '▼'} {EVENT[e.kind]}</span>
-            </li>
-          ))}
-        </ol>
+      <section aria-labelledby="sg" className="rounded-xl border border-line p-4">
+        <h3 id="sg" className="font-semibold">Ichimoku signals</h3>
+        <p className="text-xs text-muted">Latest of each signal. Strength by where it happened against the cloud: above = strong, inside = neutral, below = weak (mirrored for bearish).</p>
+        <div className="overflow-x-auto">
+          <table className="num mt-2 w-full min-w-[460px] text-sm">
+            <thead><tr className="label text-left"><th className="py-1">Date</th><th>Close</th><th>Signal</th><th></th><th>Strength</th></tr></thead>
+            <tbody>
+              {latestSignals(a.events).map((e) => (
+                <tr key={e.kind} className="border-t border-line">
+                  <td className="py-1.5">{e.date}</td>
+                  <td>{e.close.toFixed(2)}</td>
+                  <td><Chip tone={e.direction === 'BULL' ? 'bull' : 'bear'}>{e.direction === 'BULL' ? '▲ Bull' : '▼ Bear'}</Chip></td>
+                  <td>{label(e)}</td>
+                  <td className={e.strength === 'STRONG' ? 'font-semibold' : 'text-muted'}>{e.strength ? STRENGTH[e.strength] : ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="mt-3 text-sm">
+          {a.journey ? (
+            <p>
+              {a.journey.direction === 'BULL' ? 'Full bullish alignment (price above the cloud, Tenkan above Kijun, green future cloud)' : 'Full bearish alignment (price below the cloud, Tenkan below Kijun, red future cloud)'} since {a.journey.startDate} at {rupees(a.journey.startClose)}: {a.journey.tenure} sessions,{' '}
+              <span className={tone(a.journey.moveSinceStart)}>{pct(a.journey.moveSinceStart * 100)} since</span>.
+            </p>
+          ) : <p className="text-muted">No full bullish or bearish alignment right now.</p>}
+        </div>
+        <details className="mt-2">
+          <summary className="cursor-pointer text-sm text-muted">Full signal history</summary>
+          <ol className="mt-2 space-y-1 text-sm">
+            {[...a.events].slice(-25).reverse().map((e: CrossEvent) => (
+              <li key={`${e.index}-${e.kind}-${e.direction}`} className="flex gap-2">
+                <span className="w-24 shrink-0 text-muted">{e.date}</span>
+                <span className={e.direction === 'BULL' ? 'text-bull' : 'text-bear'}>{e.direction === 'BULL' ? '▲' : '▼'} {label(e)}</span>
+                {e.strength && <span className="text-xs text-muted">{STRENGTH[e.strength]}</span>}
+              </li>
+            ))}
+          </ol>
+        </details>
+      </section>
+
+      {ind && ind.readings.length > 0 && (
+        <section aria-labelledby="ind" className="rounded-xl border border-line p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 id="ind" className="font-semibold">Supporting indicators</h3>
+            <span className="text-sm"><span className="text-bull">{ind.bull} bullish</span> · <span className="text-bear">{ind.bear} bearish</span> · {ind.readings.length - ind.bull - ind.bear} neutral or caution</span>
+          </div>
+          <p className="text-xs text-muted">A second opinion on the last completed close. They do not change the Ichimoku score or the gates.</p>
+          <ul className="mt-2 grid gap-x-6 gap-y-2 sm:grid-cols-2">
+            {ind.readings.map((r) => (
+              <li key={r.id} className="flex gap-2 text-sm">
+                <span aria-label={r.lean} className={`w-4 shrink-0 text-center ${LEAN[r.lean].c}`}>{LEAN[r.lean].i}</span>
+                <span className="min-w-0"><span className="font-medium">{r.name}</span> <span className="num">{r.value}</span><span className="block text-xs text-muted">{r.text}</span></span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <section aria-labelledby="nw" className="rounded-xl border border-line p-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 id="nw" className="font-semibold">News, last 7 days</h3>
+          <span className="text-xs text-muted">{news.isFetching ? 'checking Upstox…' : news.isError ? '⚠ live news unavailable' : 'Upstox News API'}</span>
+        </div>
+        {headlines.length === 0 ? (
+          <p className="mt-1 text-sm text-muted">{news.isError && !plan?.news?.ok ? 'Could not read news: not verified as news-free.' : news.isLoading ? 'Loading…' : 'No headlines in the last 7 days.'}</p>
+        ) : <ul className="mt-1">{headlines.map((n) => <NewsRow key={n.url + n.ts} n={n} />)}</ul>}
       </section>
 
       {plan ? (
