@@ -11,8 +11,8 @@
   },
   "build": { "command": "npm run build" },
   "triggers": { "crons": [] },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  "d1_databases": [{ "binding": "DB", "database_name": "ichimoku", "database_id": "1da00fef-3ee8-4773-a2da-aed001f8c6ca", "migrations_dir": "apps/worker/migrations" }]
   // Bindings are added when the resources exist (create with wrangler, then paste ids):
-  // "d1_databases": [{ "binding": "DB", "database_name": "ichimoku", "database_id": "<id>", "migrations_dir": "apps/worker/migrations" }],
   // "kv_namespaces": [{ "binding": "CACHE", "id": "<id>" }],
 }
