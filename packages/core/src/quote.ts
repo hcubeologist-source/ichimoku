@@ -93,3 +93,27 @@ export function freshness(q: Pick<Quote, 'ts'> | undefined, now: number, o: Fres
 
 /** Exchange status strings that mean continuous trading. See Upstox "Market Status Appendix". */
 export const isMarketOpenStatus = (s: string | undefined) => s === 'NORMAL_OPEN';
+
+/**
+ * Previous-session close for a live quote when the feed did not send one (REST OHLC can omit it). The snapshot row
+ * holds the last completed session: if the quote is from a later IST day, that close IS the previous close; if it is
+ * from the same day (after the close, snapshot already updated), the row's own previous close is.
+ */
+export function previousClose(row: { close: number; prevClose: number; date: string }, quoteTs: number): number | null {
+  // A new session exists only once the market has opened on a weekday after the snapshot's date: before 09:15 IST
+  // or at a weekend the quote still belongs to the snapshot's session, so its own move is the day change.
+  const ist = new Date(quoteTs + 5.5 * 3_600_000);
+  const d = ist.toISOString().slice(0, 10);
+  const weekday = ist.getUTCDay() >= 1 && ist.getUTCDay() <= 5;
+  const opened = ist.getUTCHours() * 60 + ist.getUTCMinutes() >= 9 * 60 + 15;
+  const v = d > row.date && weekday && opened ? row.close : row.prevClose;
+  return Number.isFinite(v) && v > 0 ? v : null;
+}
+
+/** Fill a missing prevClose from the snapshot and recompute change / changePct. Never overrides a feed value. */
+export function withPrevClose(q: Quote, row: { close: number; prevClose: number; date: string } | undefined): Quote {
+  if (q.prevClose || !row) return q;
+  const pc = previousClose(row, q.ts);
+  if (!pc) return q;
+  return { ...q, prevClose: pc, change: q.ltp - pc, changePct: ((q.ltp - pc) / pc) * 100 };
+}

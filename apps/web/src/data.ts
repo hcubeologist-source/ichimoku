@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, api } from './api';
 import { useMemo } from 'react';
-import type { Candle, Evidence, NewsItem, Quote, RegimeResult, SnapshotRow, TradePlan } from '@ichimoku/core';
+import { withPrevClose, type Candle, type Evidence, type NewsItem, type Quote, type RegimeResult, type SnapshotRow, type TradePlan } from '@ichimoku/core';
 import { useFeedKeys, useLive } from './live';
 
 export type FeedNews = NewsItem & { key: string; sym: string };
@@ -52,6 +52,8 @@ export function useLiveQuotes(keys: string[], enabled: boolean) {
   const sorted = [...new Set(keys)].sort().slice(0, 100);
   useFeedKeys(sorted, enabled);
   const wsOpen = useLive((s) => s.status === 'open');
+  const snap = useSnapshot();
+  const rowOf = useMemo(() => new Map((snap.data?.rows ?? []).map((r) => [r.key, r])), [snap.data]);
   const ws = useLive((s) => s.quotes);
   const q = useQuery({
     queryKey: ['quotes', sorted.join(',')],
@@ -72,8 +74,9 @@ export function useLiveQuotes(keys: string[], enabled: boolean) {
       if (w && (!r || w.ts >= r.ts)) m.set(k, { ...w, open: w.open ?? r?.open ?? null, high: w.high ?? r?.high ?? null, low: w.low ?? r?.low ?? null, volume: w.volume ?? r?.volume ?? null, prevClose: w.prevClose ?? r?.prevClose ?? null });
     }
     if (!m.size && !q.data) return undefined;
+    for (const [k, v] of m) m.set(k, withPrevClose(v, rowOf.get(k)));
     return { quotes: [...m.values()], asof: Math.max(q.data?.asof ?? 0, ...[...m.values()].map((x) => x.receivedAt)) };
-  }, [q.data, ws, sorted.join(','), enabled]);
+  }, [q.data, ws, sorted.join(','), enabled, rowOf]);
   return { ...q, data, isError: q.isError && !data?.quotes.length };
 }
 

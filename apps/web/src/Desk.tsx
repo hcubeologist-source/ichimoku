@@ -1,10 +1,10 @@
 import { useMemo } from 'react';
 import { Link } from '@tanstack/react-router';
-import { allocate, DEFAULT_ALLOC, effectiveVerdict, rankByEdge, type Quote, type TradePlan } from '@ichimoku/core';
+import { allocate, DEFAULT_ALLOC, effectiveVerdict, rankByEdge, type Quote, type SnapshotRow, type TradePlan } from '@ichimoku/core';
 import { ApiError } from './api';
-import { ErrorBlock, FreshnessBadge } from './components';
+import { Change, ErrorBlock, FreshnessBadge } from './components';
 import { useLiveQuotes, useMarket, useSnapshot } from './data';
-import { BAND_LABEL, ago, arrow, lakhCrore, pct, rupees, rupees0, tone } from './format';
+import { BAND_LABEL, ago, changeText, lakhCrore, pct, rupees, rupees0, tone } from './format';
 import { PlanCard, VerdictChip } from './PlanCard';
 import { useUI } from './store';
 import { Card, Chip, Empty, SectionTitle, Skeleton, Stat } from './ui';
@@ -38,7 +38,7 @@ function IndexTiles() {
             {x ? (
               <>
                 <div className="num mt-1 text-xl font-semibold">{x.ltp.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</div>
-                <div className={`num text-sm ${i.label === 'India VIX' ? tone(-(x.changePct ?? 0)) : tone(x.changePct)}`}>{arrow(x.changePct)} {pct(x.changePct)}</div>
+                <div className={`num text-sm ${i.label === 'India VIX' ? tone(-(x.changePct ?? 0)) : tone(x.changePct)}`}>{changeText(x.change, x.changePct)}</div>
               </>
             ) : q.isError ? <div className="mt-2 text-xs text-warn">{q.error instanceof ApiError && q.error.code === 'token_invalid' ? '⚠ Reconnect Upstox' : '⚠ unavailable'}</div> : <Skeleton className="mt-2 h-9" />}
           </Card>
@@ -74,6 +74,26 @@ function Alerts({ plans, verdicts, watchlist, seen, onAck }: { plans: { key: str
         </ul>
       )}
     </Card>
+  );
+}
+
+/** Starred stocks with live price and change vs the previous session (falls back to the last two closes). */
+function WatchGrid({ rows }: { rows: SnapshotRow[] }) {
+  const market = useMarket();
+  const live = useLiveQuotes(rows.map((r) => r.key), market.tokenValid);
+  const m = new Map((live.data?.quotes ?? []).map((q) => [q.key, q]));
+  return (
+    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      {rows.map((r) => {
+        const q = m.get(r.key);
+        return (
+          <Link key={r.key} to="/stock/$key" params={{ key: r.key }} className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface p-3 hover:bg-surface2">
+            <div className="min-w-0"><div className="font-semibold">{r.sym}</div><div className="truncate text-xs text-muted">{BAND_LABEL[r.band]} · {r.score}/7</div></div>
+            <div className="num text-right"><div>{rupees(q?.ltp ?? r.close)}</div><Change quote={q?.change != null ? q : undefined} row={r} className="block text-xs" /></div>
+          </Link>
+        );
+      })}
+    </div>
   );
 }
 
@@ -231,14 +251,7 @@ export function Desk() {
       <section>
         <SectionTitle aside={<Link to="/scanner" className="underline">Open scanner</Link>}>Watchlist</SectionTitle>
         {watched.length === 0 ? <Empty title="Nothing starred yet">Star stocks in the scanner to track them here.</Empty> : (
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {watched.map((r) => (
-              <Link key={r.key} to="/stock/$key" params={{ key: r.key }} className="flex items-center justify-between rounded-xl border border-line bg-surface p-3 hover:bg-surface2">
-                <div><div className="font-semibold">{r.sym}</div><div className="text-xs text-muted">{BAND_LABEL[r.band]} · {r.score}/7</div></div>
-                <div className="num text-right"><div>{rupees(r.close)}</div><div className={`text-xs ${tone(r.close - r.prevClose)}`}>{arrow(r.close - r.prevClose)} {pct(((r.close - r.prevClose) / r.prevClose) * 100)}</div></div>
-              </Link>
-            ))}
-          </div>
+          <WatchGrid rows={watched} />
         )}
       </section>
     </div>

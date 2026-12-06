@@ -11,6 +11,11 @@ export function lakhCrore(n: number): string {
   return rupees0(n);
 }
 export const pct = (n: number | null | undefined, d = 2) => (n == null || !Number.isFinite(n) ? '—' : `${n > 0 ? '+' : ''}${n.toFixed(d)}%`);
+/** Signed rupee change with Indian grouping, e.g. +12.40 or -1,203.55. */
+export const signed = (n: number | null | undefined) => (n == null || !Number.isFinite(n) ? '—' : `${n > 0 ? '+' : n < 0 ? '−' : ''}${inr.format(Math.abs(n))}`);
+/** "▲ +12.40 (+0.91%)": change vs the previous session's close. */
+export const changeText = (amount: number | null | undefined, percent: number | null | undefined) =>
+  amount == null || percent == null || !Number.isFinite(amount) || !Number.isFinite(percent) ? '—' : `${arrow(amount)} ${signed(amount)} (${pct(percent)})`;
 export const arrow = (n: number | null | undefined) => (n == null || n === 0 ? '■' : n > 0 ? '▲' : '▼');
 export const tone = (n: number | null | undefined) => (n == null || n === 0 ? 'text-zinc-400' : n > 0 ? 'text-bull' : 'text-bear');
 

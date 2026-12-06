@@ -1,4 +1,5 @@
 import { freshness, type Quote } from '@ichimoku/core';
+import { changeText, tone } from './format';
 import { ERROR_TEXT, useAuthStatus, useHealth } from './api';
 import { Button, Chip } from './ui';
 
@@ -12,6 +13,22 @@ export function FreshnessBadge({ quote, marketOpen, tokenValid, now = Date.now()
       <span aria-hidden>{ICON[f.status]}</span>
       {f.label}
     </Chip>
+  );
+}
+
+/**
+ * Change vs the previous session's close, amount and percent. Pass a live quote, or the snapshot's last two closes
+ * (then the session date is shown so it is never mistaken for a live move).
+ */
+export function Change({ quote, row, className = '' }: { quote?: Pick<Quote, 'change' | 'changePct'>; row?: { close: number; prevClose: number; date: string }; className?: string }) {
+  const amount = quote?.change ?? (row && row.prevClose ? row.close - row.prevClose : null);
+  const percent = quote?.changePct ?? (row && row.prevClose ? ((row.close - row.prevClose) / row.prevClose) * 100 : null);
+  const live = quote?.change != null;
+  return (
+    <span className={`num ${tone(amount)} ${className}`} title="Change vs the previous trading session's close">
+      {changeText(amount, percent)}
+      {!live && row && amount != null && <span className="ml-1 text-xs text-muted">on {row.date.slice(5)}</span>}
+    </span>
   );
 }
 

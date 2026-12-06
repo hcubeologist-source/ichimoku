@@ -43,7 +43,7 @@ const HIGH: [RegExp, string][] = [
   [/\bsebi\b.*\b(order|ban|bar(red)?|probe|notice|penalt|investigat)/i, 'SEBI action'],
   [/\b(ed|cbi|income[- ]tax)\b.*\b(raid|search|probe|arrest)/i, 'raid / probe'],
   [/\braid(s|ed)?\b/i, 'raid'],
-  [/\b(default(s|ed)?|insolvency|bankruptcy|nclt|liquidation)\b/i, 'default / insolvency'],
+  [/\b(default(s|ed)?|insolvency|bankruptcy|liquidation)\b|\bnclt\b(?!.{0,40}\b(approv\w*|nod|clears?|sanction\w*)\b)/i, 'default / insolvency'],
   [/\bauditor\b.*\b(resign|quit)|\bresign.*\bauditor\b/i, 'auditor resignation'],
   [/\b(cfo|ceo|md|chairman|promoter)\b.*\b(resign|quit|arrest|step(s|ped)? down)/i, 'top-level exit'],
   [/\bdowngrad(e|es|ed)\b/i, 'downgrade'],

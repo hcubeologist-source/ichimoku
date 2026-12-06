@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQueries } from '@tanstack/react-query';
 import { closePaper, evaluatePaper, istDate, paperPnl, paperStats, type PaperTrade } from '@ichimoku/core';
+import { Change } from './components';
 import { candlesQuery, useLiveQuotes, useMarket } from './data';
 import { lakhCrore, pct, rupees, rupees0 } from './format';
 import { usePaper } from './paperStore';
@@ -132,7 +133,7 @@ export function Portfolio() {
                       <Chip tone={STATUS[t.status].tone}>{STATUS[t.status].label}</Chip>
                       {t.verdictAtOpen && t.verdictAtOpen !== 'BUY_SETUP' && <Chip tone="warn">{t.verdictAtOpen.replace('_', ' ')}</Chip>}
                     </div>
-                    <span className="num text-sm">{q ? rupees(q.ltp) : '—'} <span className="text-xs text-muted">{q ? 'live' : 'no live price'}</span></span>
+                    <span className="num text-sm">{q ? rupees(q.ltp) : '—'} {q?.change != null ? <Change quote={q} className="text-xs" /> : <span className="text-xs text-muted">{q ? 'live' : 'no live price'}</span>}</span>
                   </div>
                   <div className="num mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
                     <div><div className="label">{t.fill ? 'Filled' : 'Trigger'}</div>{t.fill ? `${rupees(t.fill.price)} · ${t.fill.date.slice(5)}` : rupees(t.trigger)}</div>

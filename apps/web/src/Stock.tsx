@@ -2,10 +2,10 @@ import { Suspense, lazy, useMemo } from 'react';
 import { Link, useParams } from '@tanstack/react-router';
 import { analyse, dropPartial, indicatorPanel, latestSignals, mergeNews, type CrossEvent, type ScoreParts } from '@ichimoku/core';
 import { ApiError } from './api';
-import { ErrorBlock, FreshnessBadge } from './components';
+import { Change, ErrorBlock, FreshnessBadge } from './components';
 import { useCandles, useLiveQuotes, useMarket, useNews, useSnapshot } from './data';
 import { NewsRow } from './News';
-import { BAND_LABEL, arrow, pct, rupees, tone } from './format';
+import { BAND_LABEL, pct, rupees, tone } from './format';
 import { PlanCard } from './PlanCard';
 import { Card, Chip } from './ui';
 
@@ -45,8 +45,7 @@ export function Stock() {
       </div>
       <div className="mt-1 flex items-baseline gap-3 text-xl">
         <span>{rupees(quote?.ltp ?? row?.close)}</span>
-        {(quote ?? row) && <span className={`text-base ${tone(quote ? quote.changePct : row ? row.close - row.prevClose : 0)}`}>{arrow(quote?.changePct)} {pct(quote?.changePct)}</span>}
-        {!quote && row && <span className="text-xs text-muted">last close {row.date}</span>}
+        {(quote ?? row) && <Change quote={quote?.change != null ? quote : undefined} row={row} className="text-base" />}
       </div>
     </div>
   );

@@ -17,3 +17,4 @@ export * from './feed';
 export * from './paper';
 export * from './edge';
 export * from './signals';
+export * from './newsimpact';

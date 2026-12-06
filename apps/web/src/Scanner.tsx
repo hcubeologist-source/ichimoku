@@ -3,9 +3,9 @@ import { Link } from '@tanstack/react-router';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { relevance, type Quote, type SnapshotRow } from '@ichimoku/core';
 import { ApiError } from './api';
-import { ErrorBlock, FreshnessBadge } from './components';
+import { Change, ErrorBlock, FreshnessBadge } from './components';
 import { useLiveQuotes, useMarket, useSnapshot } from './data';
-import { BAND_LABEL, ago, arrow, pct, rupees, tone } from './format';
+import { BAND_LABEL, ago, rupees } from './format';
 import { buildItems, type Item } from './scan';
 import { useUI } from './store';
 
@@ -25,7 +25,6 @@ function Star({ k }: { k: string }) {
 
 function RowView({ r, q, onWhy }: { r: SnapshotRow; q?: Quote; onWhy: (r: SnapshotRow) => void }) {
   const price = q?.ltp ?? r.close;
-  const chg = q ? q.changePct : r.prevClose ? ((r.close - r.prevClose) / r.prevClose) * 100 : null;
   return (
     <div className="flex h-full items-center gap-1 border-b border-line pr-2">
       <Star k={r.key} />
@@ -36,10 +35,7 @@ function RowView({ r, q, onWhy }: { r: SnapshotRow; q?: Quote; onWhy: (r: Snapsh
         </span>
         <span className="text-right sm:text-left">
           <span className="block">{rupees(price)}</span>
-          <span className={`block text-xs ${tone(chg)}`}>
-            {arrow(chg)} {pct(chg)}
-            {!q && <span className="ml-1 text-muted">{r.date.slice(5)}</span>}
-          </span>
+          <Change quote={q?.change != null ? q : undefined} row={r} className="block text-xs" />
         </span>
         <span className="text-sm">
           <span className="font-semibold">{r.score}</span>
