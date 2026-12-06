@@ -14,9 +14,16 @@ interface Stored {
 const MAX_BYTES = 1_900_000; // D1 row limit is 2 MB
 const KEY = 'snapshot';
 
+const CREATE = 'CREATE TABLE IF NOT EXISTS blobs (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)';
+
 export async function readSnapshot(db: D1Database): Promise<Stored | null> {
-  const r = await db.prepare('SELECT value FROM blobs WHERE key = ?').bind(KEY).first<{ value: string }>();
-  return r ? (JSON.parse(r.value) as Stored) : null;
+  try {
+    const r = await db.prepare('SELECT value FROM blobs WHERE key = ?').bind(KEY).first<{ value: string }>();
+    return r ? (JSON.parse(r.value) as Stored) : null;
+  } catch (e) {
+    if (/no such table/i.test(String(e))) return null; // first run, before any ingest: not an error
+    throw e;
+  }
 }
 
 const validRow = (r: unknown): r is SnapshotRow => {
@@ -62,6 +69,7 @@ internal.post('/ingest', async (c) => {
   if (!body || !Array.isArray(body.rows) || !Number.isFinite(body.asof)) return c.json({ error: 'bad_payload' }, 400);
   const rows = body.rows.filter(validRow);
   const incoming: Stored = { asof: body.asof, rows, complete: !!body.complete, progress: body.progress, stats: body.stats ?? {} };
+  await c.env.DB.prepare(CREATE).run(); // self-healing: no manual migration needed
   const merged = mergeSnapshot(await readSnapshot(c.env.DB), incoming);
   const value = JSON.stringify(merged);
   if (value.length > MAX_BYTES) return c.json({ error: 'too_large', bytes: value.length }, 413);

@@ -10,7 +10,7 @@
   "scripts": {
     "dev:web": "npm run dev -w apps/web",
     "dev:worker": "npm run dev -w apps/worker",
-    "build": "npm run build -w apps/web",
+    "build": "npm run build -w apps/web && node tools/build-pages-worker.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "eslint .",
     "test": "npm run test --workspaces --if-present",
@@ -19,10 +19,14 @@
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261203.1",
     "@eslint/js": "^10.0.1",
+    "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.74.0",
     "vitest": "^5.1.2",
     "wrangler": "^4.171.0"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

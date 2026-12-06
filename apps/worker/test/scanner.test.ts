@@ -15,6 +15,7 @@ const D1 = () => {
       run: async () => void store.set(a[0] as string, { value: a[1] as string, updated_at: a[2] as number }),
     }),
     first: async () => ({}),
+    run: async () => ({}),
   });
   return { prepare: stmt } as unknown as D1Database;
 };
