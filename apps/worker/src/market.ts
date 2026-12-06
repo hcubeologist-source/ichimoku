@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import type { Context } from 'hono';
-import { HttpError, Priority, RateLimitedError, RequestQueue, TimeoutError, mergeTick, type Quote } from '@ichimoku/core';
+import { HttpError, Priority, RateLimitedError, RequestQueue, TimeoutError, isPartialDaily, istDate, mergeTick, type Quote } from '@ichimoku/core';
 import { TokenInvalidError, UpstoxClient } from '@ichimoku/upstox';
 import { resolveToken } from './auth';
 import type { AppEnv } from './env';
@@ -14,14 +14,6 @@ const queue = new RequestQueue({ timeoutMs: 7000, maxRetries: 1, baseBackoffMs: 
 const MAX_WAIT_MS = 4000;
 
 const KEY_RE = /^(NSE|BSE)_(EQ|INDEX)\|[A-Za-z0-9 &_.-]{1,40}$/;
-
-export const istDate = (now: number) => new Date(now + 5.5 * 3600_000).toISOString().slice(0, 10);
-/** Upstox may return today's in-progress daily bar; it must never feed a "confirmed" signal. */
-export const isPartialDaily = (lastDate: string, now: number) => {
-  const ist = new Date(now + 5.5 * 3600_000);
-  const minutes = ist.getUTCHours() * 60 + ist.getUTCMinutes();
-  return lastDate === istDate(now) && minutes < 15 * 60 + 45;
-};
 
 type Ctx = Context<AppEnv>;
 

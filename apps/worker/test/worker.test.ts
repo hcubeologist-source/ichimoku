@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { app } from '../src';
 import { seal, unseal } from '../src/crypto';
-import { isPartialDaily } from '../src/market';
+import { isPartialDaily } from '@ichimoku/core';
 
 const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
 const env = {

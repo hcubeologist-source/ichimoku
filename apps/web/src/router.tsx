@@ -1,4 +1,6 @@
 import { Link, Outlet, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
+import { Scanner } from './Scanner';
+import { Stock } from './Stock';
 import { ModeBadge, ReconnectBanner, UpstoxConnection } from './components';
 
 const tabs = [
@@ -48,7 +50,8 @@ const route = <const P extends string>(path: P, title: string, note: string) =>
 
 const routeTree = root.addChildren([
   route('/', "Today's Desk", 'No qualifying trade today. (Scanner and Trade Plan engine arrive in later phases; nothing is shown until real or clearly-labelled demo data exists.)'),
-  route('/scanner', 'Scanner', 'Coming in phase 4.'),
+  createRoute({ getParentRoute: () => root, path: '/scanner', component: Scanner }),
+  createRoute({ getParentRoute: () => root, path: '/stock/$key', component: Stock }),
   route('/lab', 'Strategy lab', 'Coming in phase 5.'),
   route('/portfolio', 'Portfolio & Journal', 'Coming in phase 7.'),
   createRoute({ getParentRoute: () => root, path: '/settings', component: () => (

@@ -43,7 +43,7 @@ Indicators (SMA/EMA, RSI, MACD, Stoch, ADX/DI, ATR, Bollinger, Donchian, VWAP, O
 1. Repo, tooling, CI, deploy skeleton, Demo mode shell. *(done)*
 2. `core` indicators + Ichimoku + tests. *(done; pandas-ta golden fixtures still open)*
 3. Upstox: OAuth (state-validated), analytics token, instrument master, candles V3, quote normaliser, feed URL, priority queue. *(done except the browser-side websocket + protobuf decoder, see addendum)*
-4. Backfill, snapshots, scanner, chart, stock page.
+4. Pipeline (GitHub Actions) + snapshots + scanner + chart + stock page. *(done; pipeline untested against live Upstox)*
 5. Backtester, regime, sector, trade plan, evidence, allocation, Desk.
 6. News, events, alerts.
 7. Portfolio, journal, paper trading, settings.

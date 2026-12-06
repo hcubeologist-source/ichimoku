@@ -1,0 +1,12 @@
+{
+  "name": "@ichimoku/pipeline",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@ichimoku/core": "*", "@ichimoku/upstox": "*" },
+  "scripts": {
+    "run": "tsx src/cli.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  }
+}

@@ -62,3 +62,22 @@ export function adjustIfNeeded(candles: readonly Candle[], actions: readonly { e
   }
   return { candles: applyActions(candles, apply), applied: apply, skipped };
 }
+
+/** Dates where close-to-close moved by more than ~35%: candidates for an unadjusted split/bonus/consolidation. */
+export function suspiciousGaps(candles: readonly Candle[], threshold = 0.35): string[] {
+  const out: string[] = [];
+  for (let i = 1; i < candles.length; i++) {
+    const m = candles[i]!.close / candles[i - 1]!.close;
+    if (m < 1 - threshold || m > 1 / (1 - threshold)) out.push(candles[i]!.date);
+  }
+  return out;
+}
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+/** Upstox corporate-action dates look like "14 Aug 2025". Returns YYYY-MM-DD or null. */
+export function parseUpstoxDate(s: string | undefined | null): string | null {
+  const m = /^(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})$/.exec((s ?? '').trim());
+  if (!m) return null;
+  const mi = MONTHS.indexOf(m[2]!.toLowerCase());
+  return mi < 0 ? null : `${m[3]}-${String(mi + 1).padStart(2, '0')}-${m[1]!.padStart(2, '0')}`;
+}

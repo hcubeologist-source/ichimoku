@@ -3,6 +3,7 @@ import { secureHeaders } from 'hono/secure-headers';
 import { auth, resolveToken } from './auth';
 import type { AppEnv, Env } from './env';
 import { market } from './market';
+import { internal, scanner } from './scanner';
 
 export type { Env };
 
@@ -26,11 +27,23 @@ app.use(
 // Market data must never be cached by the browser, service worker or CDN.
 app.use('/api/*', async (c, next) => {
   await next();
-  c.header('Cache-Control', 'no-store');
+  // Routes may opt in to caching explicitly (the EOD snapshot does); everything else is no-store.
+  if (!c.res.headers.has('Cache-Control')) c.header('Cache-Control', 'no-store');
 });
 
 app.route('/api/auth', auth);
 app.route('/api/market', market);
+app.route('/api/scanner', scanner);
+app.route('/api/internal', internal);
+
+async function snapshotAsOf(db?: D1Database): Promise<number | null> {
+  if (!db) return null;
+  try {
+    return (await db.prepare('SELECT updated_at FROM blobs WHERE key = ?').bind('snapshot').first<{ updated_at: number }>())?.updated_at ?? null;
+  } catch {
+    return null;
+  }
+}
 
 app.get('/api/health', async (c) => {
   let d1: 'ok' | 'error' | 'unbound' = 'unbound';
@@ -50,7 +63,7 @@ app.get('/api/health', async (c) => {
     token: { source: t.source, expiresAt: t.expiresAt },
     // Filled in by phase 4: universe age, snapshot age, last cron/pipeline success.
     universeAgeHours: null,
-    snapshotAsOf: null,
+    snapshotAsOf: await snapshotAsOf(c.env.DB),
     time: new Date().toISOString(),
   });
 });

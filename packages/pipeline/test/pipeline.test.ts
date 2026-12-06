@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import type { Candle, RawInstrument } from '@ichimoku/core';
+import { runPipeline, type Payload, type StoredSeries } from '../src/pipeline';
+
+const NOW = Date.parse('2026-12-07T18:00:00+05:30'); // after close, Monday
+const day = (i: number) => new Date(Date.parse('2026-12-04') + (i - 199) * 86_400_000).toISOString().slice(0, 10);
+const series = (n: number, start: number, step: number, volume = 1_000_000, gapAt?: number): Candle[] =>
+  Array.from({ length: n }, (_, i) => {
+    const c = (start + i * step) * (gapAt !== undefined && i >= gapAt ? 0.5 : 1);
+    return { date: day(i), open: c, high: c * 1.01, low: c * 0.99, close: c, volume };
+  });
+
+const raw = (sym: string, isin: string): RawInstrument => ({ segment: 'NSE_EQ', instrument_type: 'EQ', instrument_key: `NSE_EQ|${isin}`, isin, trading_symbol: sym, tick_size: 5, name: sym });
+
+function harness(over: Partial<Record<string, Candle[]>> = {}) {
+  const calls: string[] = [];
+  const payloads: Payload[] = [];
+  const store = new Map<string, StoredSeries>();
+  const data: Record<string, Candle[]> = {
+    'NSE_EQ|INE1': series(200, 100, 1),
+    'NSE_EQ|INE2': series(200, 300, -0.5, 10),
+    ...over,
+  };
+  const client = {
+    ohlc: async (keys: string[]) => (calls.push(`ohlc:${keys.length}`), keys.filter((k) => k !== 'NSE_EQ|DEAD').map((key) => ({ key, ltp: data[key]?.at(-1)?.close ?? 1, prevClose: 1, live: { open: 1, high: 1, low: 1, close: 1, volume: key === 'NSE_EQ|INE1' ? 9e6 : 5, ts: NOW } }))),
+    dailyCandles: async (key: string) => (calls.push(`candles:${key}`), data[key] ?? []),
+    corporateActions: async () => (calls.push('corp'), [{ name: 'Bonus', expiry_date: day(100).replace(/(\d+)-(\d+)-(\d+)/, (_, y, m, d) => `${Number(d)} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][Number(m) - 1]} ${y}`), ratio: '1:1', amount: null }]),
+  };
+  const deps = (opts = {}) => ({
+    client, store: { get: (k: string) => store.get(k), set: (k: string, v: StoredSeries) => void store.set(k, v) },
+    loadMaster: async () => [raw('LIQ', 'INE1'), raw('ILLIQ', 'INE2'), raw('DEAD', 'DEAD')],
+    publish: async (p: Payload) => void payloads.push(p), now: () => NOW, log: () => {}, opts: { concurrency: 2, ...opts },
+  });
+  return { calls, payloads, store, deps };
+}
+
+describe('pipeline', () => {
+  it('quotes in batches, skips dead instruments, builds rows, publishes a final complete payload', async () => {
+    const h = harness();
+    const r = await runPipeline(h.deps());
+    expect(h.calls.filter((c) => c.startsWith('ohlc'))).toEqual(['ohlc:3']);
+    expect(r.rows.map((x) => x.sym).sort()).toEqual(['ILLIQ', 'LIQ']);
+    expect(h.payloads.at(-1)).toMatchObject({ complete: true, progress: { done: 2, total: 2 } });
+    const liq = r.rows.find((x) => x.sym === 'LIQ')!;
+    expect(liq.band).toBe('STRONG_BULLISH');
+    expect(liq.conf).toBe(1);
+    expect(liq.liq).toBe('GOOD');
+  });
+  it('processes the most liquid names first (so a partial snapshot is useful)', async () => {
+    const h = harness();
+    await runPipeline(h.deps({ concurrency: 1 }));
+    expect(h.calls.filter((c) => c.startsWith('candles'))).toEqual(['candles:NSE_EQ|INE1', 'candles:NSE_EQ|INE2']);
+  });
+  it('publishes partial snapshots while running', async () => {
+    const h = harness();
+    await runPipeline(h.deps({ concurrency: 1, publishEvery: 1 }));
+    expect(h.payloads.length).toBeGreaterThan(1);
+    expect(h.payloads[0]!.complete).toBe(false);
+  });
+  it('second run tops up from the quote batch without refetching history', async () => {
+    const h = harness();
+    await runPipeline(h.deps());
+    h.calls.length = 0;
+    const r = await runPipeline(h.deps());
+    expect(h.calls.some((c) => c.startsWith('candles'))).toBe(false);
+    expect(r.stats.refetched).toBe(0);
+  });
+  it('a limit caps work', async () => {
+    const h = harness();
+    const r = await runPipeline(h.deps({ limit: 1 }));
+    expect(r.rows).toHaveLength(1);
+  });
+  it('fetches corporate actions only for stocks with a suspicious gap, and adjusts a matching bonus', async () => {
+    const h = harness({ 'NSE_EQ|INE1': series(200, 100, 0.2, 1_000_000, 100) });
+    // ex-date row 100 has a 0.5x gap in raw data; bonus 1:1 should be applied
+    const r = await runPipeline(h.deps({ concurrency: 1 }));
+    expect(h.calls.filter((c) => c === 'corp')).toHaveLength(1);
+    expect(r.stats.adjusted).toBe(1);
+    const stored = h.store.get('NSE_EQ|INE1')!;
+    expect(stored.adjusted).toHaveLength(1);
+    expect(Math.abs(stored.candles[99]!.close / stored.candles[100]!.close - 1)).toBeLessThan(0.1);
+  });
+});
