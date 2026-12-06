@@ -1,65 +1,82 @@
+import { useEffect } from 'react';
 import { Link, Outlet, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
+import { ModeBadge, ReconnectBanner } from './components';
+import { Desk } from './Desk';
 import { Scanner } from './Scanner';
+import { Settings } from './Settings';
 import { Stock } from './Stock';
-import { ModeBadge, ReconnectBanner, UpstoxConnection } from './components';
+import { useUI } from './store';
+import { Empty, Icons } from './ui';
 
-const tabs = [
-  { to: '/', label: 'Desk' },
-  { to: '/scanner', label: 'Scanner' },
-  { to: '/lab', label: 'Lab' },
-  { to: '/portfolio', label: 'Portfolio' },
-  { to: '/settings', label: 'Settings' },
+const NAV = [
+  { to: '/', label: 'Desk', icon: Icons.desk },
+  { to: '/scanner', label: 'Scanner', icon: Icons.scanner },
+  { to: '/lab', label: 'Lab', icon: Icons.lab },
+  { to: '/portfolio', label: 'Portfolio', icon: Icons.portfolio },
+  { to: '/settings', label: 'Settings', icon: Icons.settings },
 ] as const;
 
+const linkCls = '[&.active]:bg-surface2 [&.active]:text-fg text-muted hover:text-fg';
+
 function Shell() {
+  const theme = useUI((s) => s.settings.theme);
+  const setSettings = useUI((s) => s.setSettings);
+  useEffect(() => {
+    document.documentElement.classList.toggle('light', theme === 'light');
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', theme === 'light' ? '#f5f5f7' : '#000000');
+  }, [theme]);
   return (
-    <div className="mx-auto flex min-h-screen max-w-6xl flex-col pb-16 sm:pb-0">
-      <header className="flex items-center justify-between gap-2 border-b border-zinc-800 px-4 py-3">
-        <h1 className="text-lg font-semibold">Ichimoku Scanner</h1>
-        <ModeBadge />
-      </header>
-      <ReconnectBanner />
-      <nav aria-label="Primary" className="fixed inset-x-0 bottom-0 z-10 flex border-t border-zinc-800 bg-black sm:static sm:justify-start sm:border-b sm:border-t-0">
-        {tabs.map((t) => (
-          <Link
-            key={t.to}
-            to={t.to}
-            className="flex min-h-11 flex-1 items-center justify-center px-3 text-sm text-zinc-400 sm:flex-none [&.active]:font-semibold [&.active]:text-zinc-100"
-          >
-            {t.label}
-          </Link>
+    <div className="min-h-screen lg:grid lg:grid-cols-[15rem_1fr]">
+      <aside className="hidden border-r border-line bg-surface lg:flex lg:flex-col lg:p-4" aria-label="Sidebar">
+        <div className="mb-6 flex items-center gap-2 px-2">
+          <span aria-hidden className="grid size-8 place-items-center rounded-lg bg-fg text-sm font-black text-bg">一</span>
+          <span className="font-semibold tracking-tight">Ichimoku Scanner</span>
+        </div>
+        <nav aria-label="Primary" className="flex flex-col gap-1">
+          {NAV.map((n) => (
+            <Link key={n.to} to={n.to} className={`flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium ${linkCls}`}>{n.icon}{n.label}</Link>
+          ))}
+        </nav>
+        <div className="mt-auto space-y-3 px-1 pt-6">
+          <ModeBadge />
+          <button onClick={() => setSettings({ theme: theme === 'dark' ? 'light' : 'dark' })} className="flex min-h-11 w-full items-center gap-2 rounded-xl border border-line px-3 text-sm text-muted hover:text-fg" aria-label="Toggle theme">
+            {theme === 'dark' ? Icons.sun : Icons.moon}{theme === 'dark' ? 'Light mode' : 'Dark mode'}
+          </button>
+          <p className="text-[11px] leading-snug text-muted">Decision support only. You confirm every trade. Not investment advice.</p>
+        </div>
+      </aside>
+
+      <div className="flex min-w-0 flex-col pb-20 lg:pb-0">
+        <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-line bg-bg/90 px-4 py-2.5 backdrop-blur lg:hidden">
+          <span className="font-semibold tracking-tight">Ichimoku Scanner</span>
+          <div className="flex items-center gap-2">
+            <ModeBadge />
+            <button onClick={() => setSettings({ theme: theme === 'dark' ? 'light' : 'dark' })} aria-label="Toggle theme" className="grid size-11 place-items-center rounded-xl text-muted">{theme === 'dark' ? Icons.sun : Icons.moon}</button>
+          </div>
+        </header>
+        <ReconnectBanner />
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 sm:px-6 sm:py-8"><Outlet /></main>
+      </div>
+
+      <nav aria-label="Primary mobile" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-line bg-bg/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
+        {NAV.map((n) => (
+          <Link key={n.to} to={n.to} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${linkCls} [&.active]:bg-transparent`}>{n.icon}{n.label}</Link>
         ))}
       </nav>
-      <main className="flex-1 px-4 py-4">
-        <Outlet />
-      </main>
     </div>
   );
 }
 
-const Placeholder = ({ title, note }: { title: string; note: string }) => (
-  <section aria-labelledby="t">
-    <h2 id="t" className="text-xl font-semibold">{title}</h2>
-    <p className="mt-2 text-zinc-400">{note}</p>
-  </section>
-);
-
 const root = createRootRoute({ component: Shell });
-const route = <const P extends string>(path: P, title: string, note: string) =>
-  createRoute({ getParentRoute: () => root, path, component: () => <Placeholder title={title} note={note} /> });
+const page = <const P extends string>(path: P, component: () => React.JSX.Element) => createRoute({ getParentRoute: () => root, path, component });
 
 const routeTree = root.addChildren([
-  route('/', "Today's Desk", 'No qualifying trade today. (Scanner and Trade Plan engine arrive in later phases; nothing is shown until real or clearly-labelled demo data exists.)'),
-  createRoute({ getParentRoute: () => root, path: '/scanner', component: Scanner }),
-  createRoute({ getParentRoute: () => root, path: '/stock/$key', component: Stock }),
-  route('/lab', 'Strategy lab', 'Coming in phase 5.'),
-  route('/portfolio', 'Portfolio & Journal', 'Coming in phase 7.'),
-  createRoute({ getParentRoute: () => root, path: '/settings', component: () => (
-    <div className="space-y-4">
-      <h2 className="text-xl font-semibold">Settings</h2>
-      <UpstoxConnection />
-    </div>
-  ) }),
+  page('/', Desk),
+  page('/scanner', Scanner),
+  page('/stock/$key', Stock),
+  page('/settings', Settings),
+  page('/lab', () => <Empty title="Strategy lab">The rule builder and equity-curve view are not built yet. The backtester engine and its evidence already power every Trade Plan.</Empty>),
+  page('/portfolio', () => <Empty title="Portfolio & journal">Holdings, paper trades and the trade journal arrive in a later phase.</Empty>),
 ]);
 
 export const router = createRouter({ routeTree });

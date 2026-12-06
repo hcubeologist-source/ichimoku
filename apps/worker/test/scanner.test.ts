@@ -50,6 +50,12 @@ describe('snapshot ingest', () => {
     const m = mergeSnapshot(base, { ...base, asof: 2, rows: [row('A', 2)], complete: false });
     expect(m.rows.map((r) => `${r.key}:${r.close}`).sort()).toEqual(['A:2', 'B:1']);
   });
+  it('partial publishes keep the previous regime/evidence/plans', () => {
+    const base = { asof: 1, rows: [row('A')], complete: true, progress: { done: 1, total: 1 }, stats: {}, regime: { regime: 'RISK_ON' } as never, plans: [{ sym: 'A' }] as never };
+    const m = mergeSnapshot(base, { asof: 2, rows: [row('A', 3)], complete: false, progress: { done: 1, total: 2 }, stats: {} });
+    expect(m.regime).toEqual(base.regime);
+    expect(m.plans).toHaveLength(1);
+  });
   it('a complete publish replaces (drops delisted)', () => {
     const base = { asof: 1, rows: [row('A'), row('B')], complete: true, progress: { done: 2, total: 2 }, stats: {} };
     expect(mergeSnapshot(base, { ...base, asof: 2, rows: [row('A')], complete: true }).rows).toHaveLength(1);

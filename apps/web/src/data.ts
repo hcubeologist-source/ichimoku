@@ -1,12 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, api } from './api';
-import type { Candle, Quote, SnapshotRow } from '@ichimoku/core';
+import type { Candle, Evidence, Quote, RegimeResult, SnapshotRow, TradePlan } from '@ichimoku/core';
 
 export interface SnapshotPayload {
   asof: number;
   rows: SnapshotRow[];
   complete: boolean;
   progress: { done: number; total: number };
+  regime?: RegimeResult | null;
+  evidence?: { pooled: Evidence } | null;
+  plans?: TradePlan[];
 }
 
 /** The scanner is a single precomputed read. 8 s hard deadline, then an explicit error with Retry. */

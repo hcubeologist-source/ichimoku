@@ -28,12 +28,12 @@ Cloudflare Pages (Production, type Secret): `UPSTOX_ANALYTICS_TOKEN`, `INGEST_SE
 Key verified Upstox facts: Analytics Token is read-only, 1 year, no static IP, enough for all market data; OAuth token expires 03:30 IST daily; feed authorize URL is single-use; quote responses are keyed `SEGMENT:SYMBOL` (use `instrument_token`); history limit 2,000 requests per 30 min.
 
 ## Status by phase
-1. Skeleton, CI: done. 2. Core indicators + Ichimoku: done (**pandas-ta golden fixtures not done**). 3. Upstox integration: done except **browser websocket + protobuf**. 4. Pipeline, scanner, chart, stock page: done, **never run against real Upstox data**. 5-9: **not started**.
+1. Skeleton, CI: done. 2. Core indicators + Ichimoku: done (**pandas-ta golden fixtures not done**). 3. Upstox integration: done except **browser websocket + protobuf**. 4. Pipeline, scanner, chart, stock page: done, **never run against real Upstox data**. 5. Backtester, charges, regime, Trade Plan engine, allocation, Desk/Plan/Settings UI and new design system: done and unit-tested; **not yet seen with real pipeline output and not visually reviewed at 375/1440px**. News/events gates stay UNKNOWN until phase 6, so verdicts cap at WATCH by design. 6-9: **not started**.
 
 ## Immediate next steps
 1. Owner pushes latest commits; Pages redeploys.
 2. Owner runs Actions > Daily snapshot. Verify the pipeline against real data. Things to confirm and fix from logs: does batch quote `live_ohlc` hold the final daily bar after close (top-up path), are Upstox candles already split-adjusted (log lines `SYMBOL: gaps ... applied= skipped=`), ingest returns ok, `/api/health` `snapshotAsOf` set.
-3. Phase 5: backtester (no look-ahead, next-open entry, stop-first, Indian charges, OOS split), market regime (Nifty 50/500 cloud + 50/200DMA, breadth, India VIX `NSE_INDEX|India VIX`), sector strength, Trade Plan engine (entry/stop/targets/size, evidence gate, 30-trade minimum), allocation, Today's Desk screen. Then 6 news/events/alerts, 7 portfolio/journal/paper trading/settings, 8 gateway (flagged off), 9 perf/a11y/security.
+3. Visually review the redesigned UI (Desk, Scanner, Stock, Settings) at 375 and 1440 px once a real snapshot exists. Then phase 6 (news/events/alerts, needed to clear the news/events gates), 7 portfolio/journal/paper trading, 8 gateway (flagged off), 9 perf/a11y/security. Also open: sector strength, Lab UI, pandas-ta fixtures, browser websocket.
 
 ## Known issues / decisions
 - Demo mode has no sample data; no fake prices by design. Before a snapshot exists the scanner shows an empty state (503 `no_snapshot` is expected and logged by the browser).

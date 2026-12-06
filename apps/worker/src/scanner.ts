@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { istDate, type SnapshotRow } from '@ichimoku/core';
+import { istDate, type Evidence, type RegimeResult, type SnapshotRow, type TradePlan } from '@ichimoku/core';
 import { timingSafeEqual } from './crypto';
 import type { AppEnv } from './env';
 
@@ -9,6 +9,9 @@ interface Stored {
   complete: boolean;
   progress: { done: number; total: number };
   stats: Record<string, number>;
+  regime?: RegimeResult | null;
+  evidence?: { pooled: Evidence } | null;
+  plans?: TradePlan[];
 }
 
 const MAX_BYTES = 1_900_000; // D1 row limit is 2 MB
@@ -37,11 +40,13 @@ const validRow = (r: unknown): r is SnapshotRow => {
  * A partial must never clobber a complete snapshot from the same IST day with fewer rows.
  */
 export function mergeSnapshot(existing: Stored | null, incoming: Stored): Stored {
-  if (incoming.complete || !existing) return incoming;
+  // Regime/evidence/plans arrive only with the final publish: partial publishes keep the previous ones.
+  const extras = { regime: incoming.regime ?? existing?.regime, evidence: incoming.evidence ?? existing?.evidence, plans: incoming.plans ?? existing?.plans };
+  if (incoming.complete || !existing) return { ...incoming, ...extras };
   const byKey = new Map(existing.rows.map((r) => [r.key, r]));
   for (const r of incoming.rows) byKey.set(r.key, r);
   const sameDayComplete = existing.complete && istDate(existing.asof) === istDate(incoming.asof);
-  return { ...incoming, rows: [...byKey.values()], complete: sameDayComplete ? existing.complete : false };
+  return { ...incoming, ...extras, rows: [...byKey.values()], complete: sameDayComplete ? existing.complete : false };
 }
 
 export const scanner = new Hono<AppEnv>();
@@ -68,7 +73,8 @@ internal.post('/ingest', async (c) => {
   const body = (await c.req.json().catch(() => null)) as Stored | null;
   if (!body || !Array.isArray(body.rows) || !Number.isFinite(body.asof)) return c.json({ error: 'bad_payload' }, 400);
   const rows = body.rows.filter(validRow);
-  const incoming: Stored = { asof: body.asof, rows, complete: !!body.complete, progress: body.progress, stats: body.stats ?? {} };
+  const incoming: Stored = { asof: body.asof, rows, complete: !!body.complete, progress: body.progress, stats: body.stats ?? {},
+    regime: body.regime ?? undefined, evidence: body.evidence ?? undefined, plans: Array.isArray(body.plans) ? body.plans : undefined };
   await c.env.DB.prepare(CREATE).run(); // self-healing: no manual migration needed
   const merged = mergeSnapshot(await readSnapshot(c.env.DB), incoming);
   const value = JSON.stringify(merged);

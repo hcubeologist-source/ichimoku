@@ -1,6 +1,6 @@
 import {
-  Priority, adjustIfNeeded, buildSnapshotRow, buildUniverse, chunk, dropPartial, istDate, parseUpstoxDate, suspiciousGaps,
-  type Candle, type Instrument, type RawInstrument, type SnapshotRow,
+  Priority, adjustIfNeeded, backtestProfile, breadthOf, buildPlan, buildSnapshotRow, evidenceOf, regimeOf, buildUniverse, chunk, dropPartial, istDate, parseUpstoxDate, suspiciousGaps,
+  type Candle, type Evidence, type Instrument, type RawInstrument, type RegimeResult, type SnapshotRow, type Trade, type TradePlan,
 } from '@ichimoku/core';
 import type { OhlcQuote, UpstoxClient } from '@ichimoku/upstox';
 
@@ -20,6 +20,10 @@ export interface Payload {
   complete: boolean;
   progress: { done: number; total: number };
   stats: Record<string, number>;
+  /** Present only on the final publish. */
+  regime?: RegimeResult | null;
+  evidence?: { pooled: Evidence } | null;
+  plans?: TradePlan[];
 }
 export interface Deps {
   client: Pick<UpstoxClient, 'ohlc' | 'dailyCandles' | 'corporateActions'>;
@@ -28,7 +32,7 @@ export interface Deps {
   publish: (p: Payload) => Promise<void>;
   now: () => number;
   log: (s: string) => void;
-  opts: { limit?: number; full?: boolean; publishEvery?: number; includeBse?: boolean; concurrency?: number; historyDays?: number; minTurnoverCr?: number };
+  opts: { limit?: number; full?: boolean; publishEvery?: number; includeBse?: boolean; concurrency?: number; historyDays?: number; minTurnoverCr?: number; maxPlans?: number };
 }
 
 const DAY = 86_400_000;
@@ -72,7 +76,7 @@ export async function runPipeline(d: Deps) {
   }
   if (d.opts.limit) order = order.slice(0, d.opts.limit);
 
-  const from = istDate(now - (d.opts.historyDays ?? 420) * DAY);
+  const from = istDate(now - (d.opts.historyDays ?? 1200) * DAY);
   const rows = new Map<string, SnapshotRow>();
   let done = 0;
   const publish = async (complete: boolean) => {
@@ -86,7 +90,8 @@ export async function runPipeline(d: Deps) {
       const q = quotes.get(inst.key);
       const last = s?.candles.at(-1)?.date;
       const liveDate = q?.live?.ts ? dateOf(q.live.ts) : undefined;
-      let fetchFull = d.opts.full || !s || s.candles.length < 80;
+      // Evidence needs ~3 years; older caches with short history are refetched once.
+      let fetchFull = d.opts.full || !s || s.candles.length < 600;
       if (!fetchFull && last && liveDate && liveDate > last) {
         // Cheap top-up is only safe when we are exactly one session behind. If last cached date is more than
         // 5 calendar days old we may have missed sessions (holidays make this a bound, not an exact test).
@@ -149,7 +154,38 @@ export async function runPipeline(d: Deps) {
     }
   };
   await Promise.all(Array.from({ length: d.opts.concurrency ?? 8 }, worker));
-  await publish(true);
+
+  // Market context, evidence and trade plans are computed once here (they need candle history the browser never gets).
+  const idx = async (key: string) => client.dailyCandles(key, from, today, { priority: Priority.BACKFILL }).then((c) => dropPartial(c, now)).catch(() => undefined);
+  const [nifty50, nifty500, vix] = [await idx('NSE_INDEX|Nifty 50'), await idx('NSE_INDEX|Nifty 500'), await idx('NSE_INDEX|India VIX')];
+  const all = [...rows.values()];
+  const regime = regimeOf({ nifty50, nifty500, vix, breadth: breadthOf(all) });
+  log(`regime: ${regime.regime} (${regime.score}/${regime.maxScore})`);
+
+  const tradesByKey = new Map<string, Trade[]>();
+  const pooled: Trade[] = [];
+  for (const r of all) {
+    const s = store.get(r.key);
+    if (!s) continue;
+    const t = backtestProfile(dropPartial(s.candles, now));
+    tradesByKey.set(r.key, t);
+    pooled.push(...t);
+  }
+  const evidence = evidenceOf(pooled);
+  log(`evidence: ${evidence.all.n} pooled trades, net expectancy ${evidence.all.expectancyPct.toFixed(2)}%, hit5 ${(evidence.all.hit[5]! * 100).toFixed(0)}%`);
+
+  const plans: TradePlan[] = [];
+  const candidates = all.filter((r) => r.score >= 4 && r.liq !== 'POOR').sort((a, b) => b.rank - a.rank).slice(0, d.opts.maxPlans ?? 150);
+  for (const r of candidates) {
+    const s = store.get(r.key);
+    if (!s) continue;
+    const t = tradesByKey.get(r.key) ?? [];
+    const se = t.length ? { n: t.length, hit5: t.filter((x) => x.reached[5] != null).length / t.length, expectancyPct: t.reduce((a, x) => a + x.netPct, 0) / t.length } : null;
+    const plan = buildPlan({ row: r, candles: dropPartial(s.candles, now), regime: regime.regime, evidence, stockEvidence: se });
+    if (plan) plans.push({ ...plan, evidence: null }); // pooled evidence is shipped once, not per plan
+  }
+  log(`plans: ${plans.length} (${plans.filter((p) => p.verdict === 'BUY_SETUP').length} BUY SETUP)`);
+  await d.publish({ asof: d.now(), rows: all, complete: true, progress: { done, total: order.length }, stats: { ...stats }, regime, evidence: { pooled: evidence }, plans });
   log(`done: ${rows.size} rows; ${JSON.stringify(stats)}`);
   return { rows: [...rows.values()], stats };
 }

@@ -27,23 +27,23 @@ function RowView({ r, q, onWhy }: { r: SnapshotRow; q?: Quote; onWhy: (r: Snapsh
   const price = q?.ltp ?? r.close;
   const chg = q ? q.changePct : r.prevClose ? ((r.close - r.prevClose) / r.prevClose) * 100 : null;
   return (
-    <div className="flex h-full items-center gap-1 border-b border-zinc-900 pr-2">
+    <div className="flex h-full items-center gap-1 border-b border-line pr-2">
       <Star k={r.key} />
       <Link to="/stock/$key" params={{ key: r.key }} className="grid min-w-0 flex-1 grid-cols-2 items-center gap-x-3 gap-y-0.5 sm:grid-cols-[1.4fr_1fr_0.6fr_0.9fr_0.8fr_0.8fr_0.8fr]">
         <span className="min-w-0">
           <span className="block truncate font-semibold">{r.sym}</span>
-          <span className="block truncate text-xs text-zinc-500">{r.name}</span>
+          <span className="block truncate text-xs text-muted">{r.name}</span>
         </span>
         <span className="text-right sm:text-left">
           <span className="block">{rupees(price)}</span>
           <span className={`block text-xs ${tone(chg)}`}>
             {arrow(chg)} {pct(chg)}
-            {!q && <span className="ml-1 text-zinc-500">{r.date.slice(5)}</span>}
+            {!q && <span className="ml-1 text-muted">{r.date.slice(5)}</span>}
           </span>
         </span>
         <span className="text-sm">
           <span className="font-semibold">{r.score}</span>
-          <span className="text-zinc-500">/7</span>
+          <span className="text-muted">/7</span>
           <span className="ml-1 text-xs">{r.conf === 1 ? '✔ Confirmed' : r.conf === -1 ? '✖ Bearish' : '… Pending'}</span>
         </span>
         <span className="hidden text-sm sm:block">{r.kijunPct >= 0 ? '+' : ''}{r.kijunPct}% Kijun</span>
@@ -51,7 +51,7 @@ function RowView({ r, q, onWhy }: { r: SnapshotRow; q?: Quote; onWhy: (r: Snapsh
         <span className={`hidden text-sm sm:block ${LIQ_STYLE[r.liq]}`}>{LIQ_ICON[r.liq]} {r.liq.toLowerCase()} · ₹{r.turnoverCr}Cr</span>
         <span className="hidden text-sm sm:block">{r.age ? `${r.age}d old` : '—'}</span>
       </Link>
-      <button onClick={() => onWhy(r)} aria-label={`Why ${r.sym} ranks ${r.rank}`} className="min-h-11 min-w-11 rounded border border-zinc-700 px-2 text-xs">
+      <button onClick={() => onWhy(r)} aria-label={`Why ${r.sym} ranks ${r.rank}`} className="min-h-11 min-w-11 rounded-xl border border-line px-2 text-xs">
         #{r.rank}
       </button>
     </div>
@@ -61,20 +61,20 @@ function RowView({ r, q, onWhy }: { r: SnapshotRow; q?: Quote; onWhy: (r: Snapsh
 function WhySheet({ r, onClose }: { r: SnapshotRow; onClose: () => void }) {
   const { total, parts } = relevance(r);
   return (
-    <div role="dialog" aria-modal="true" aria-label={`Ranking of ${r.sym}`} className="fixed inset-0 z-30 flex items-end bg-black/70 sm:items-center sm:justify-center" onClick={onClose}>
-      <div className="w-full max-w-md rounded-t-xl border border-zinc-700 bg-zinc-950 p-4 sm:rounded-xl" onClick={(e) => e.stopPropagation()}>
+    <div role="dialog" aria-modal="true" aria-label={`Ranking of ${r.sym}`} className="fixed inset-0 z-30 flex items-end bg-surface2/70 sm:items-center sm:justify-center" onClick={onClose}>
+      <div className="w-full max-w-md rounded-t-xl border border-line bg-surface p-4 sm:rounded-xl" onClick={(e) => e.stopPropagation()}>
         <h3 className="font-semibold">{r.sym}: relevance {total}/100</h3>
-        <p className="mb-2 text-xs text-zinc-400">Why it ranks above others with the same Ichimoku score.</p>
+        <p className="mb-2 text-xs text-muted">Why it ranks above others with the same Ichimoku score.</p>
         <ul className="space-y-1 text-sm">
           {parts.map((p) => (
             <li key={p.label} className="flex justify-between gap-3">
-              <span>{p.label}: <span className="text-zinc-400">{p.why}</span></span>
-              <span className={p.points < 0 ? 'text-bear' : p.points > 0 ? 'text-bull' : 'text-zinc-500'}>{p.points > 0 ? '+' : ''}{p.points}</span>
+              <span>{p.label}: <span className="text-muted">{p.why}</span></span>
+              <span className={p.points < 0 ? 'text-bear' : p.points > 0 ? 'text-bull' : 'text-muted'}>{p.points > 0 ? '+' : ''}{p.points}</span>
             </li>
           ))}
         </ul>
-        <p className="mt-2 text-xs text-zinc-500">Sector strength and market regime are added when the Trade Plan engine ships.</p>
-        <button onClick={onClose} className="mt-3 min-h-11 w-full rounded border border-zinc-600">Close</button>
+        <p className="mt-2 text-xs text-muted">Sector strength and market regime are added when the Trade Plan engine ships.</p>
+        <button onClick={onClose} className="mt-3 min-h-11 w-full rounded-xl border border-line">Close</button>
       </div>
     </div>
   );
@@ -111,32 +111,32 @@ export function Scanner() {
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
-        <h2 className="text-xl font-semibold">Scanner</h2>
-        <span className="text-zinc-400">{d.rows.length} stocks · snapshot {ago(d.asof)}</span>
+        <h1 className="text-2xl font-semibold tracking-tight">Scanner</h1>
+        <span className="text-muted">{d.rows.length} stocks · snapshot {ago(d.asof)}</span>
         <FreshnessBadge quote={live.data?.quotes[0]} marketOpen={market.open} tokenValid={market.tokenValid} />
-        {age > 36 * 3600_000 && <span className="rounded border border-warn px-2 py-0.5 text-xs text-warn">⚠ snapshot is {ago(d.asof)}: pipeline may have failed</span>}
+        {age > 36 * 3600_000 && <span className="rounded-xl border border-warn px-2 py-0.5 text-xs text-warn">⚠ snapshot is {ago(d.asof)}: pipeline may have failed</span>}
       </div>
       {!d.complete && (
-        <div role="status" className="mb-3 rounded border border-warn/60 p-2 text-sm">
+        <div role="status" className="mb-3 rounded-xl border border-warn/60 p-2 text-sm">
           ◐ Partial snapshot: {d.progress.done}/{d.progress.total} stocks processed (most liquid first). More appear automatically.
         </div>
       )}
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <input aria-label="Search symbol or name" placeholder="Search…" value={filters.search} onChange={(e) => setFilters({ search: e.target.value })} className="min-h-11 flex-1 rounded border border-zinc-700 bg-transparent px-3 sm:flex-none" />
-        <select aria-label="Sort" value={filters.sort} onChange={(e) => setFilters({ sort: e.target.value as keyof typeof SORTS })} className="min-h-11 rounded border border-zinc-700 bg-black px-2">
+        <input aria-label="Search symbol or name" placeholder="Search…" value={filters.search} onChange={(e) => setFilters({ search: e.target.value })} className="min-h-11 flex-1 rounded-xl border border-line bg-transparent px-3 sm:flex-none" />
+        <select aria-label="Sort" value={filters.sort} onChange={(e) => setFilters({ sort: e.target.value as keyof typeof SORTS })} className="min-h-11 rounded-xl border border-line bg-surface2 px-2">
           {Object.entries(SORTS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>
-        <select aria-label="Exchange" value={filters.exchange} onChange={(e) => setFilters({ exchange: e.target.value as 'ALL' | 'NSE' | 'BSE' })} className="min-h-11 rounded border border-zinc-700 bg-black px-2">
+        <select aria-label="Exchange" value={filters.exchange} onChange={(e) => setFilters({ exchange: e.target.value as 'ALL' | 'NSE' | 'BSE' })} className="min-h-11 rounded-xl border border-line bg-surface2 px-2">
           <option value="ALL">NSE + BSE</option><option value="NSE">NSE</option><option value="BSE">BSE</option>
         </select>
         <Toggle on={filters.confirmedOnly} onClick={() => setFilters({ confirmedOnly: !filters.confirmedOnly })}>Confirmed only</Toggle>
         <Toggle on={filters.liq.length === 2} onClick={() => setFilters({ liq: filters.liq.length === 2 ? [] : ['GOOD', 'OKAY'] })}>Hide poor liquidity</Toggle>
         <Toggle on={filters.watchlistOnly} onClick={() => setFilters({ watchlistOnly: !filters.watchlistOnly })}>★ Watchlist</Toggle>
-        <button onClick={resetFilters} className="min-h-11 px-2 text-sm text-zinc-400 underline">Reset</button>
+        <button onClick={resetFilters} className="min-h-11 px-2 text-sm text-muted underline">Reset</button>
       </div>
       {live.isError && <p className="mb-2 text-xs text-warn">⚠ Live prices unavailable ({live.error instanceof ApiError ? live.error.code : 'error'}): showing the last close, not live.</p>}
       {items.length === 0 ? (
-        <p className="rounded border border-zinc-800 p-4 text-zinc-400">No stocks match these filters. Showing only bullish bands by default.</p>
+        <p className="rounded-xl border border-line p-4 text-muted">No stocks match these filters. Showing only bullish bands by default.</p>
       ) : (
         <div ref={parentRef} style={{ height: v.getTotalSize(), position: 'relative' }}>
           {visible.map((vi) => {
@@ -144,8 +144,8 @@ export function Scanner() {
             return (
               <div key={vi.key} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: vi.size, transform: `translateY(${vi.start - v.options.scrollMargin}px)` }}>
                 {it.type === 'header' ? (
-                  <h3 className="flex h-full items-end border-b border-zinc-700 pb-1 text-sm font-semibold uppercase tracking-wide text-zinc-300">
-                    {BAND_LABEL[it.band]} <span className="ml-2 text-zinc-500">{it.count}</span>
+                  <h3 className="flex h-full items-end border-b border-line pb-1 text-sm font-semibold uppercase tracking-wide text-fg">
+                    {BAND_LABEL[it.band]} <span className="ml-2 text-muted">{it.count}</span>
                   </h3>
                 ) : (
                   <RowView r={it.row} q={qmap.get(it.row.key)} onWhy={setWhy} />
@@ -161,7 +161,7 @@ export function Scanner() {
 }
 
 const Toggle = ({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) => (
-  <button aria-pressed={on} onClick={onClick} className={`min-h-11 rounded border px-3 text-sm ${on ? 'border-zinc-100 bg-zinc-100 text-black' : 'border-zinc-700'}`}>
+  <button aria-pressed={on} onClick={onClick} className={`min-h-11 rounded-xl border px-3 text-sm ${on ? 'border-fg bg-fg text-bg' : 'border-line'}`}>
     {on ? '✓ ' : ''}{children}
   </button>
 );
@@ -169,21 +169,21 @@ const Toggle = ({ on, onClick, children }: { on: boolean; onClick: () => void; c
 function SkeletonList() {
   return (
     <div aria-busy="true" aria-label="Loading scanner" className="space-y-2">
-      {Array.from({ length: 8 }, (_, i) => <div key={i} className="h-14 animate-pulse rounded bg-zinc-900" />)}
+      {Array.from({ length: 8 }, (_, i) => <div key={i} className="h-14 animate-pulse rounded-xl bg-surface2" />)}
     </div>
   );
 }
 
 function EmptyNoSnapshot({ reason, onRetry }: { reason?: string; onRetry: () => void }) {
   return (
-    <div className="space-y-2 rounded border border-zinc-800 p-4">
+    <div className="space-y-2 rounded-xl border border-line p-4">
       <h2 className="text-lg font-semibold">No scanner data yet</h2>
-      <p className="text-sm text-zinc-400">
+      <p className="text-sm text-muted">
         {reason === 'database_not_bound'
           ? 'The database is not connected to this deployment. Create the free D1 database and bind it (see docs/DEPLOYMENT.md).'
           : 'The daily pipeline has not published a snapshot. Run the "Daily snapshot" GitHub Action once (it needs the Upstox Analytics Token). The most liquid stocks appear first, within minutes.'}
       </p>
-      <button onClick={onRetry} className="min-h-11 rounded border border-zinc-600 px-4">Check again</button>
+      <button onClick={onRetry} className="min-h-11 rounded-xl border border-line px-4">Check again</button>
     </div>
   );
 }
