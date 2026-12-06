@@ -14,11 +14,11 @@ app.use(
   secureHeaders({
     contentSecurityPolicy: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'"],
+      scriptSrc: ["'self'", 'https://static.cloudflareinsights.com'],
       styleSrc: ["'self'", "'unsafe-inline'"],
       imgSrc: ["'self'", 'data:'],
       // Browser connects straight to Upstox's feed with the single-use URL issued by /api/market/feed-url.
-      connectSrc: ["'self'", 'wss://*.upstox.com'],
+      connectSrc: ["'self'", 'wss://*.upstox.com', 'https://cloudflareinsights.com'],
       frameAncestors: ["'none'"],
     },
   }),
