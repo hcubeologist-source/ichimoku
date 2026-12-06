@@ -9,7 +9,7 @@ Create an app with:
 | Field | Value |
 |---|---|
 | App name | `Ichimoku Scanner` |
-| Redirect URL | `https://ichimoku-bl3.pages.dev/api/auth/callback` |
+| Redirect URL | `https://ichimoku.hcubist.com/api/auth/callback` |
 | Postback URL | leave empty (or the same host, `/api/postback`; unused) |
 | Description | `Personal swing-trading scanner (read-only market data)` |
 | App type | Individual / personal use |
@@ -27,7 +27,7 @@ Run in PowerShell (twice for two different values):
 
 Use one as `TOKEN_ENCRYPTION_KEY` and the other as `INGEST_SECRET`.
 
-## 3. Cloudflare Pages (what you already created: `ichimoku-bl3.pages.dev`)
+## 3. Cloudflare Pages (what you already created: `ichimoku.hcubist.com`)
 
 Project → Settings → Build:
 
@@ -51,7 +51,7 @@ Then Settings → Variables and Secrets (Production) → add these as **Secrets*
 | `TOKEN_ENCRYPTION_KEY` | random value from step 2 |
 | `INGEST_SECRET` | the other random value from step 2 |
 
-Your site URL is `https://ichimoku-bl3.pages.dev`. Upstox Redirect URL: `https://ichimoku-bl3.pages.dev/api/auth/callback`.
+Your site URL is `https://ichimoku.hcubist.com`. Upstox Redirect URL: `https://ichimoku.hcubist.com/api/auth/callback`.
 
 Deploy without GitHub (alternative): `npx wrangler login`, then `npm run build` and `npx wrangler pages deploy apps/web/dist --project-name ichimoku-bl3`.
 
@@ -60,7 +60,7 @@ Deploy without GitHub (alternative): `npx wrangler login`, then `npm run build` 
 | Secret | Value |
 |---|---|
 | `UPSTOX_ANALYTICS_TOKEN` | same Analytics token |
-| `INGEST_URL` | `https://ichimoku-bl3.pages.dev` |
+| `INGEST_URL` | `https://ichimoku.hcubist.com` |
 | `INGEST_SECRET` | same value as in Cloudflare |
 
 Then Actions → **Daily snapshot** → Run workflow. The most liquid stocks show up in the scanner within minutes; the full run takes about an hour and then repeats every weekday at 17:00 IST.
