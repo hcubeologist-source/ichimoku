@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ichimoku-scanner",
+  "main": "apps/worker/src/index.ts",
+  "compatibility_date": "2026-01-01",
+  "assets": {
+    "directory": "apps/web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "build": { "command": "npm run build" },
+  "triggers": { "crons": [] },
+  "observability": { "enabled": true }
+  // Bindings are added when the resources exist (create with wrangler, then paste ids):
+  // "d1_databases": [{ "binding": "DB", "database_name": "ichimoku", "database_id": "<id>", "migrations_dir": "apps/worker/migrations" }],
+  // "kv_namespaces": [{ "binding": "CACHE", "id": "<id>" }],
+}
