@@ -97,6 +97,28 @@ market.get('/quotes', async (c) => {
     const r = await withApi(c, (api) => api.ohlc(keys, { priority: Priority.LIVE, maxWaitMs: MAX_WAIT_MS }));
     if (!r) return noCreds(c);
     const raw = r.value;
+    // Upstox's OHLC endpoint omits the previous close for indices, which left the Desk tiles with no day change.
+    // Fill it from the last completed daily candle (edge-cached 10 min per index, a handful of keys at most).
+    const missing = raw.filter((q) => q.prevClose == null && q.key.includes('_INDEX|')).slice(0, 6);
+    if (missing.length) {
+      const fills = await Promise.all(
+        missing.map(async (q) => {
+          try {
+            const cr = await withApi(c, (api) => cached(c, 600, async () => {
+              const candles = await api.dailyCandles(q.key, istDate(now - 12 * 86_400_000), istDate(now), { priority: Priority.SELECTED, maxWaitMs: MAX_WAIT_MS });
+              const last = candles.at(-1);
+              const done = last && isPartialDaily(last.date, now) ? candles.at(-2) : last;
+              return { close: done?.close ?? null };
+            }));
+            return [q.key, (cr?.value as { close: number | null } | undefined)?.close ?? null] as const;
+          } catch {
+            return [q.key, null] as const;
+          }
+        }),
+      );
+      const pc = new Map(fills);
+      for (const q of raw) if (q.prevClose == null && pc.get(q.key)) q.prevClose = pc.get(q.key)!;
+    }
     const quotes = raw
       .map((q): Quote | undefined =>
         mergeTick(

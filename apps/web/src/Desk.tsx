@@ -40,7 +40,7 @@ function IndexTiles() {
                 <div className="num mt-1 text-xl font-semibold">{x.ltp.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</div>
                 <div className={`num text-sm ${i.label === 'India VIX' ? tone(-(x.changePct ?? 0)) : tone(x.changePct)}`}>{changeText(x.change, x.changePct)}</div>
               </>
-            ) : q.isError ? <div className="mt-2 text-xs text-warn">{q.error instanceof ApiError && q.error.code === 'token_invalid' ? '⚠ Reconnect Upstox' : '⚠ unavailable'}</div> : <Skeleton className="mt-2 h-9" />}
+            ) : q.isError ? <div className="mt-2 text-xs text-warn">{q.error instanceof ApiError && q.error.code === 'token_invalid' ? '⚠ Reconnect Upstox' : `⚠ unavailable${q.error instanceof ApiError ? ` (${q.error.code})` : ''}`}</div> : <Skeleton className="mt-2 h-9" />}
           </Card>
         );
       })}

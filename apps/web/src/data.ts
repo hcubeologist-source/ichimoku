@@ -61,8 +61,12 @@ export function useLiveQuotes(keys: string[], enabled: boolean) {
     enabled: enabled && sorted.length > 0,
     refetchInterval: wsOpen ? 30_000 : 10_000,
     refetchIntervalInBackground: false,
-    retry: false,
+    // A transient failure (cold worker, rate limit right after login) must not leave "unavailable" on screen.
+    retry: (n, e) => n < 3 && !(e instanceof ApiError && (e.code === 'token_invalid' || e.code === 'no_credentials')),
+    retryDelay: (n) => Math.min(1000 * 2 ** n, 4000),
     staleTime: 5_000,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: 'always',
     placeholderData: (p) => p,
   });
   const data = useMemo(() => {
@@ -71,7 +75,7 @@ export function useLiveQuotes(keys: string[], enabled: boolean) {
     for (const k of sorted) {
       const w = ws[k];
       const r = m.get(k);
-      if (w && (!r || w.ts >= r.ts)) m.set(k, { ...w, open: w.open ?? r?.open ?? null, high: w.high ?? r?.high ?? null, low: w.low ?? r?.low ?? null, volume: w.volume ?? r?.volume ?? null, prevClose: w.prevClose ?? r?.prevClose ?? null });
+      if (w && (!r || w.receivedAt >= r.receivedAt)) m.set(k, { ...w, open: w.open ?? r?.open ?? null, high: w.high ?? r?.high ?? null, low: w.low ?? r?.low ?? null, volume: w.volume ?? r?.volume ?? null, prevClose: w.prevClose ?? r?.prevClose ?? null });
     }
     if (!m.size && !q.data) return undefined;
     for (const [k, v] of m) m.set(k, withPrevClose(v, rowOf.get(k)));
