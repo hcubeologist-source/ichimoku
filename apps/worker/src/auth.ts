@@ -56,7 +56,11 @@ export function csrfOk(c: Context<AppEnv>): boolean {
 
 export const auth = new Hono<AppEnv>();
 
+// Only the routes that start or finish a login are brute-force targets. /status is a cheap read the UI polls
+// (twice per page, plus on every navigation), and limiting it returned 429 to normal browsing.
+const limitedPaths = ['/login', '/callback', '/logout'];
 auth.use('*', async (c, next) => {
+  if (!limitedPaths.some((p) => c.req.path.endsWith(p))) return next();
   const ip = c.req.header('cf-connecting-ip') ?? 'local';
   if (limited(ip, Date.now())) return c.json({ error: 'rate_limited' }, 429);
   await next();
