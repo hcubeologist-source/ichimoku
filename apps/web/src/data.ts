@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, api } from './api';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { withPrevClose, type Candle, type Evidence, type NewsItem, type Quote, type RegimeResult, type SnapshotRow, type TradePlan } from '@ichimoku/core';
 import { useFeedKeys, useLive } from './live';
 
@@ -49,7 +49,16 @@ export function useMarket(): MarketState {
  * The newer of the two wins for each key, and both pass through the same normaliser.
  */
 export function useLiveQuotes(keys: string[], enabled: boolean) {
-  const sorted = [...new Set(keys)].sort().slice(0, 100);
+  // The key set follows a virtualised list: debounce it so scrolling does not fire one REST call per row shift
+  // (that burst is what tripped Upstox's rate limit). Settles 500 ms after the last change.
+  const wanted = [...new Set(keys)].sort().slice(0, 100).join(',');
+  const [settled, setSettled] = useState(wanted);
+  useEffect(() => {
+    if (wanted === settled) return;
+    const t = setTimeout(() => setSettled(wanted), settled ? 500 : 0);
+    return () => clearTimeout(t);
+  }, [wanted, settled]);
+  const sorted = settled ? settled.split(',') : [];
   useFeedKeys(sorted, enabled);
   const wsOpen = useLive((s) => s.status === 'open');
   const snap = useSnapshot();
@@ -59,14 +68,16 @@ export function useLiveQuotes(keys: string[], enabled: boolean) {
     queryKey: ['quotes', sorted.join(',')],
     queryFn: () => api<{ quotes: Quote[]; asof: number }>(`/api/market/quotes?keys=${sorted.map(encodeURIComponent).join(',')}`),
     enabled: enabled && sorted.length > 0,
-    refetchInterval: wsOpen ? 30_000 : 10_000,
+    refetchInterval: (query) => {
+      const err = query.state.error;
+      if (err instanceof ApiError && err.code === 'rate_limited') return Math.max(15_000, (Number(err.detail?.retryAfterSec) || 0) * 1000 + 2_000);
+      return wsOpen ? 30_000 : 12_000;
+    },
     refetchIntervalInBackground: false,
-    // A transient failure (cold worker, rate limit right after login) must not leave "unavailable" on screen.
-    retry: (n, e) => n < 3 && !(e instanceof ApiError && (e.code === 'token_invalid' || e.code === 'no_credentials')),
-    retryDelay: (n) => Math.min(1000 * 2 ** n, 4000),
+    // One quick retry for a transient blip; never hammer on rate limits or auth errors.
+    retry: (n, e) => n < 1 && !(e instanceof ApiError && ['token_invalid', 'no_credentials', 'rate_limited'].includes(e.code)),
+    retryDelay: 1500,
     staleTime: 5_000,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: 'always',
     placeholderData: (p) => p,
   });
   const data = useMemo(() => {
