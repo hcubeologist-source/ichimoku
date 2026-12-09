@@ -2,6 +2,7 @@ import { freshness, type Quote } from '@ichimoku/core';
 import { changeText, tone } from './format';
 import { ERROR_TEXT, useAuthStatus, useHealth } from './api';
 import { Button, Chip } from './ui';
+import { useUI } from './store';
 
 const TONE = { LIVE: 'bull', DELAYED: 'warn', STALE: 'bear', MARKET_CLOSED: 'muted', TOKEN_INVALID: 'bear', NO_DATA: 'muted' } as const;
 const ICON = { LIVE: '●', DELAYED: '◐', STALE: '○', MARKET_CLOSED: '■', TOKEN_INVALID: '⚠', NO_DATA: '–' } as const;
@@ -87,5 +88,26 @@ export function UpstoxConnection() {
         </a>
       )}
     </div>
+  );
+}
+
+/** Star / unstar. Records the price and band at the moment of starring: the base for "since added". */
+export function Star({ row, price, className = '' }: { row: { key: string; sym: string; name?: string; band?: string; close?: number }; price?: number | null; className?: string }) {
+  const on = useUI((s) => s.watchlist.includes(row.key));
+  const toggle = useUI((s) => s.toggleWatch);
+  return (
+    <button
+      aria-pressed={on}
+      aria-label={on ? `Remove ${row.sym} from watchlist` : `Add ${row.sym} to watchlist`}
+      title={on ? 'Remove from watchlist' : 'Add to watchlist'}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggle(row.key, { price: price ?? row.close ?? null, band: row.band, sym: row.sym, name: row.name });
+      }}
+      className={`grid size-9 shrink-0 place-items-center rounded-lg text-lg transition-colors hover:bg-surface2 ${on ? 'text-warn' : 'text-muted'} ${className}`}
+    >
+      {on ? '★' : '☆'}
+    </button>
   );
 }

@@ -10,6 +10,8 @@ export interface Env {
   TOKEN_ENCRYPTION_KEY?: string;
   /** Shared secret for the GitHub Actions pipeline's ingest calls (phase 4). */
   INGEST_SECRET?: string;
+  /** VAPID public key (base64url, 65-byte point) for push subscriptions. The private key lives only in GitHub Actions. */
+  VAPID_PUBLIC_KEY?: string;
 }
 
 export type AppEnv = { Bindings: Env };

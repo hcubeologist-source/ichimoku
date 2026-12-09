@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { Liquidity } from '@ichimoku/core';
+import { DEFAULT_ALERTS, type AlertPrefs, type Liquidity, type WatchMeta } from '@ichimoku/core';
+
+export { DEFAULT_ALERTS, type AlertPrefs, type WatchMeta };
 
 export interface Filters {
   search: string;
@@ -15,7 +17,7 @@ export interface Filters {
   volSurge: boolean;
   /** 0-2% above Kijun: tight stop possible. */
   nearKijun: boolean;
-  sort: 'rank' | 'score' | 'kijun' | 'rvol' | 'turnover';
+  sort: 'rank' | 'score' | 'kijun' | 'rvol' | 'turnover' | 'since';
 }
 
 export const DEFAULT_FILTERS: Filters = { search: '', bands: [], liq: [], exchange: 'ALL', confirmedOnly: false, watchlistOnly: false, fresh: false, volSurge: false, nearKijun: false, sort: 'rank' };
@@ -34,13 +36,28 @@ interface UI {
   settings: Settings;
   setSettings: (s: Partial<Settings>) => void;
   watchlist: string[];
+  watchMeta: Record<string, WatchMeta>;
+  alertPrefs: AlertPrefs;
+  setAlertPrefs: (p: Partial<AlertPrefs>) => void;
+  /** Last local change of synced state (watchlist, watchMeta, alertPrefs), epoch ms. */
+  updatedAt: number;
+  /** Random code that names this person's synced state on the server. */
+  syncId: string;
+  setSyncId: (id: string) => void;
+  /** Replace synced state with a newer copy from the server (does not bump updatedAt). */
+  adopt: (s: { watchlist: string[]; watchMeta?: Record<string, WatchMeta>; alertPrefs?: Partial<AlertPrefs>; updatedAt: number }) => void;
   /** Verdict per stock when the user last acknowledged alerts. */
   seen: Record<string, string>;
   setSeen: (m: Record<string, string>) => void;
   filters: Filters;
-  toggleWatch: (key: string) => void;
+  toggleWatch: (key: string, meta?: { price?: number | null; band?: string; sym?: string; name?: string }) => void;
   setFilters: (f: Partial<Filters>) => void;
   resetFilters: () => void;
+}
+
+export function newSyncId(): string {
+  const b = crypto.getRandomValues(new Uint8Array(18));
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 export const useUI = create<UI>()(
@@ -49,13 +66,48 @@ export const useUI = create<UI>()(
       settings: DEFAULT_SETTINGS,
       setSettings: (v) => set((s) => ({ settings: { ...s.settings, ...v } })),
       watchlist: [],
+      watchMeta: {},
+      alertPrefs: DEFAULT_ALERTS,
+      setAlertPrefs: (p) => set((s) => ({ alertPrefs: { ...s.alertPrefs, ...p }, updatedAt: Date.now() })),
+      updatedAt: 0,
+      syncId: '',
+      setSyncId: (syncId) => set({ syncId }),
+      adopt: (x) =>
+        set((s) => ({
+          watchlist: [...new Set(x.watchlist)],
+          watchMeta: x.watchMeta ?? s.watchMeta,
+          alertPrefs: { ...DEFAULT_ALERTS, ...s.alertPrefs, ...(x.alertPrefs ?? {}) },
+          updatedAt: x.updatedAt,
+        })),
       seen: {},
       setSeen: (seen) => set({ seen }),
       filters: DEFAULT_FILTERS,
-      toggleWatch: (key) => set((s) => ({ watchlist: s.watchlist.includes(key) ? s.watchlist.filter((k) => k !== key) : [...s.watchlist, key] })),
+      toggleWatch: (key, meta) =>
+        set((s) => {
+          const on = s.watchlist.includes(key);
+          const watchMeta = { ...s.watchMeta };
+          if (on) delete watchMeta[key];
+          else watchMeta[key] = { at: Date.now(), price: meta?.price ?? null, band: meta?.band, sym: meta?.sym, name: meta?.name };
+          return { watchlist: on ? s.watchlist.filter((k) => k !== key) : [...s.watchlist, key], watchMeta, updatedAt: Date.now() };
+        }),
       setFilters: (f) => set((s) => ({ filters: { ...s.filters, ...f } })),
       resetFilters: () => set({ filters: DEFAULT_FILTERS }),
     }),
-    { name: 'ichimoku-ui', merge: (p, c) => ({ ...c, ...(p as object), settings: { ...DEFAULT_SETTINGS, ...((p as { settings?: Settings })?.settings ?? {}) }, filters: { ...DEFAULT_FILTERS, ...((p as { filters?: Filters })?.filters ?? {}) } }) },
+    {
+      name: 'ichimoku-ui',
+      merge: (p, c) => {
+        const x = (p ?? {}) as Partial<UI>;
+        return {
+          ...c,
+          ...x,
+          settings: { ...DEFAULT_SETTINGS, ...(x.settings ?? {}) },
+          filters: { ...DEFAULT_FILTERS, ...(x.filters ?? {}) },
+          alertPrefs: { ...DEFAULT_ALERTS, ...(x.alertPrefs ?? {}) },
+          watchMeta: x.watchMeta ?? {},
+          syncId: x.syncId || newSyncId(),
+          updatedAt: x.updatedAt ?? (x.watchlist?.length ? 1 : 0),
+        };
+      },
+    },
   ),
 );

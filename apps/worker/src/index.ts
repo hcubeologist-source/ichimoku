@@ -4,6 +4,8 @@ import { auth, resolveToken } from './auth';
 import type { AppEnv, Env } from './env';
 import { market } from './market';
 import { internal, scanner } from './scanner';
+import { sync } from './sync';
+import { push, pushInternal } from './push';
 
 export type { Env };
 
@@ -35,6 +37,9 @@ app.route('/api/auth', auth);
 app.route('/api/market', market);
 app.route('/api/scanner', scanner);
 app.route('/api/internal', internal);
+app.route('/api/sync', sync);
+app.route('/api/push', push);
+app.route('/api/internal/push', pushInternal);
 
 async function snapshotAsOf(db?: D1Database): Promise<number | null> {
   if (!db) return null;

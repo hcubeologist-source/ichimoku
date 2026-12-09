@@ -21,6 +21,8 @@ export default defineConfig({
       workbox: {
         // The service worker must never touch the API: market data is live or it is nothing.
         navigateFallbackDenylist: [/^\/api\//],
+        // Push and notification-click handlers for alerts with the browser closed (public/push-sw.js).
+        importScripts: ['push-sw.js'],
         runtimeCaching: [],
         globPatterns: ['**/*.{js,css,html,svg,woff2}'],
       },

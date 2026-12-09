@@ -59,17 +59,34 @@ export function errorResponse(c: Ctx, e: unknown) {
 
 const noCreds = (c: Ctx) => c.json({ error: 'no_credentials', demo: true }, 503);
 
-/** Edge cache (Cache API: free, no binding needed). Skipped silently where unavailable (tests). */
-async function cached(c: Ctx, ttlSec: number, produce: () => Promise<unknown>) {
+/**
+ * Edge cache (Cache API: free, no binding needed). Skipped silently where unavailable (tests).
+ * Every fresh value is also kept as a "last good" copy for `staleSec`. When Upstox rate-limits, times out or fails,
+ * that copy is served instead of an error, marked `stale: true` with its own `asof`, so the UI keeps showing the
+ * latest real prices (labelled by age) rather than going blank.
+ */
+async function cached(c: Ctx, ttlSec: number, produce: () => Promise<unknown>, key?: string, staleSec = 0) {
   const store = (globalThis as { caches?: { default?: Cache } }).caches?.default;
-  const req = new Request(new URL(c.req.url).toString());
+  // Default key is the request URL. Sub-lookups inside one request (e.g. one per index) MUST pass their own key,
+  // or every lookup reads the first one's cached value.
+  const url = new URL(c.req.url);
+  const id = key ? `${url.origin}/__cache/${encodeURIComponent(key)}` : url.toString();
+  const req = new Request(id);
+  const staleReq = new Request(`${url.origin}/__stale/${encodeURIComponent(id)}`);
   const hit = store ? await store.match(req) : undefined;
   if (hit) return (await hit.json()) as unknown;
-  const body = await produce();
+  let body: unknown;
+  try {
+    body = await produce();
+  } catch (e) {
+    const fallback = staleSec && store && !(e instanceof TokenInvalidError) ? await store.match(staleReq) : undefined;
+    if (fallback) return { ...((await fallback.json()) as object), stale: true };
+    throw e;
+  }
   if (store) {
-    c.executionCtx?.waitUntil?.(
-      store.put(req, new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json', 'cache-control': `max-age=${ttlSec}` } })),
-    );
+    const text = JSON.stringify(body);
+    const put = (r: Request, ttl: number) => store.put(r, new Response(text, { headers: { 'content-type': 'application/json', 'cache-control': `max-age=${ttl}` } }));
+    c.executionCtx?.waitUntil?.(Promise.all([put(req, ttlSec), staleSec ? put(staleReq, staleSec) : null]));
   }
   return body;
 }
@@ -78,10 +95,10 @@ export const market = new Hono<AppEnv>();
 
 market.get('/status', async (c) => {
   try {
-    const r = await withApi(c, (api) => cached(c, 20, async () => {
+    const r = await withApi(c, (api) => cached(c, 60, async () => {
       const s = await api.marketStatus('NSE', { priority: Priority.LIVE, maxWaitMs: MAX_WAIT_MS });
       return { exchange: 'NSE', status: s.status, open: s.status === 'NORMAL_OPEN', lastUpdated: s.lastUpdated, asof: Date.now() };
-    }));
+    }, undefined, 6 * 3600));
     if (!r) return noCreds(c);
     return c.json(r.value);
   } catch (e) {
@@ -93,46 +110,50 @@ market.get('/quotes', async (c) => {
   const keys = (c.req.query('keys') ?? '').split(',').map((k) => k.trim()).filter(Boolean);
   if (keys.length === 0 || keys.length > 500 || !keys.every((k) => KEY_RE.test(k))) return c.json({ error: 'bad_keys' }, 400);
   try {
-    const now = Date.now();
-    const r = await withApi(c, (api) => api.ohlc(keys, { priority: Priority.LIVE, maxWaitMs: MAX_WAIT_MS }));
+    const r = await withApi(c, (api) => cached(c, 5, () => quotesFor(c, api, keys), undefined, 15 * 60));
     if (!r) return noCreds(c);
-    const raw = r.value;
-    // Upstox's OHLC endpoint omits the previous close for indices, which left the Desk tiles with no day change.
-    // Fill it from the last completed daily candle (edge-cached 10 min per index, a handful of keys at most).
-    const missing = raw.filter((q) => q.prevClose == null && q.key.includes('_INDEX|')).slice(0, 6);
-    if (missing.length) {
-      const fills = await Promise.all(
-        missing.map(async (q) => {
-          try {
-            const cr = await withApi(c, (api) => cached(c, 600, async () => {
-              const candles = await api.dailyCandles(q.key, istDate(now - 12 * 86_400_000), istDate(now), { priority: Priority.SELECTED, maxWaitMs: MAX_WAIT_MS });
-              const last = candles.at(-1);
-              const done = last && isPartialDaily(last.date, now) ? candles.at(-2) : last;
-              return { close: done?.close ?? null };
-            }));
-            return [q.key, (cr?.value as { close: number | null } | undefined)?.close ?? null] as const;
-          } catch {
-            return [q.key, null] as const;
-          }
-        }),
-      );
-      const pc = new Map(fills);
-      for (const q of raw) if (q.prevClose == null && pc.get(q.key)) q.prevClose = pc.get(q.key)!;
-    }
-    const quotes = raw
-      .map((q): Quote | undefined =>
-        mergeTick(
-          undefined,
-          { key: q.key, ltp: q.ltp, prevClose: q.prevClose ?? undefined, open: q.live?.open, high: q.live?.high, low: q.live?.low, volume: q.live?.volume, ts: now },
-          now,
-        ),
-      )
-      .filter((q): q is Quote => !!q);
-    return c.json({ quotes, asof: now, requested: keys.length, returned: quotes.length });
+    return c.json(r.value);
   } catch (e) {
     return errorResponse(c, e);
   }
 });
+
+async function quotesFor(c: Ctx, api: Api, keys: string[]) {
+  const now = Date.now();
+  const raw = await api.ohlc(keys, { priority: Priority.LIVE, maxWaitMs: MAX_WAIT_MS });
+  // Upstox's OHLC endpoint omits the previous close for indices, which left the Desk tiles with no day change.
+  // Fill it from the last completed daily candle (edge-cached per index and day, a handful of keys at most).
+  const missing = raw.filter((q) => q.prevClose == null && q.key.includes('_INDEX|')).slice(0, 6);
+  if (missing.length) {
+    const fills = await Promise.all(
+      missing.map(async (q) => {
+        try {
+          const v = (await cached(c, 6 * 3600, async () => {
+            const candles = await api.dailyCandles(q.key, istDate(now - 12 * 86_400_000), istDate(now), { priority: Priority.SELECTED, maxWaitMs: MAX_WAIT_MS });
+            const last = candles.at(-1);
+            const done = last && isPartialDaily(last.date, now) ? candles.at(-2) : last;
+            return { close: done?.close ?? null };
+          }, `prevclose:${q.key}:${istDate(now)}`)) as { close: number | null };
+          return [q.key, v.close] as const;
+        } catch {
+          return [q.key, null] as const;
+        }
+      }),
+    );
+    const pc = new Map(fills);
+    for (const q of raw) if (q.prevClose == null && pc.get(q.key)) q.prevClose = pc.get(q.key)!;
+  }
+  const quotes = raw
+    .map((q): Quote | undefined =>
+      mergeTick(
+        undefined,
+        { key: q.key, ltp: q.ltp, prevClose: q.prevClose ?? undefined, open: q.live?.open, high: q.live?.high, low: q.live?.low, volume: q.live?.volume, ts: now },
+        now,
+      ),
+    )
+    .filter((q): q is Quote => !!q);
+  return { quotes, asof: now, requested: keys.length, returned: quotes.length };
+}
 
 market.get('/candles/:key', async (c) => {
   const key = decodeURIComponent(c.req.param('key'));
@@ -144,7 +165,7 @@ market.get('/candles/:key', async (c) => {
       const candles = await api.dailyCandles(key, istDate(now - days * 86_400_000), istDate(now), { priority: Priority.SELECTED, maxWaitMs: MAX_WAIT_MS });
       const last = candles.at(-1);
       return { key, candles, partialLast: !!last && isPartialDaily(last.date, now), asof: now };
-    }));
+    }, undefined, 24 * 3600));
     if (!r) return noCreds(c);
     return c.json(r.value);
   } catch (e) {
@@ -164,7 +185,7 @@ market.get('/news', async (c) => {
       const now = Date.now();
       const m = await api.news(keys, now, { priority: Priority.SELECTED, maxWaitMs: MAX_WAIT_MS });
       return { news: Object.fromEntries(m), asof: now, source: 'upstox' };
-    }));
+    }, undefined, 6 * 3600));
     if (!r) return noCreds(c);
     return c.json(r.value);
   } catch (e) {

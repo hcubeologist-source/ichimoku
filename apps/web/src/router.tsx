@@ -3,6 +3,7 @@ import { Link, Outlet, createRootRoute, createRoute, createRouter } from '@tanst
 import { ModeBadge, ReconnectBanner } from './components';
 import { Desk } from './Desk';
 import { Lab } from './Lab';
+import { AlertEngine, Bell } from './Notifications';
 import { News } from './News';
 import { Portfolio } from './Portfolio';
 import { Scanner } from './Scanner';
@@ -34,7 +35,8 @@ function Shell() {
       <aside className="hidden border-r border-line bg-surface lg:flex lg:flex-col lg:p-4" aria-label="Sidebar">
         <div className="mb-6 flex items-center gap-2 px-2">
           <span aria-hidden className="grid size-8 place-items-center rounded-lg bg-fg text-sm font-black text-bg">一</span>
-          <span className="font-semibold tracking-tight">Ichimoku Scanner</span>
+          <span className="flex-1 font-semibold tracking-tight">Ichimoku</span>
+          <Bell align="left" />
         </div>
         <nav aria-label="Primary" className="flex flex-col gap-1">
           {NAV.map((n) => (
@@ -53,13 +55,15 @@ function Shell() {
       <div className="flex min-w-0 flex-col pb-20 lg:pb-0">
         <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-line bg-bg/90 px-4 py-2.5 backdrop-blur lg:hidden">
           <span className="font-semibold tracking-tight">Ichimoku Scanner</span>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1">
             <ModeBadge />
+            <Bell />
             <button onClick={() => setSettings({ theme: theme === 'dark' ? 'light' : 'dark' })} aria-label="Toggle theme" className="grid size-11 place-items-center rounded-xl text-muted">{theme === 'dark' ? Icons.sun : Icons.moon}</button>
           </div>
         </header>
         <ReconnectBanner />
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 sm:px-6 sm:py-8"><Outlet /></main>
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6 sm:py-7"><Outlet /></main>
+        <AlertEngine />
       </div>
 
       <nav aria-label="Primary mobile" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-6 border-t border-line bg-bg/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">

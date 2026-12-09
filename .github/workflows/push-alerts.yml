@@ -1,0 +1,34 @@
+name: Push alerts
+# Sends phone/desktop notifications while the browser is closed (see packages/pipeline/src/alerts.ts).
+# Every 10 minutes during NSE hours, Mon-Fri. GitHub may start scheduled runs several minutes late, so alerts can
+# lag the move; the in-tab alerts stay instant while the app is open. The job checks Upstox market status itself,
+# so holidays and runs outside the session send no price alerts.
+# Cost: about 38 short runs a trading day (roughly 800 Actions minutes a month; free and unlimited on public repos).
+on:
+  schedule:
+    - cron: '45,55 3 * * 1-5' # 09:15, 09:25 IST
+    - cron: '*/10 4-9 * * 1-5' # 09:30 - 15:20 IST
+  workflow_dispatch:
+
+concurrency:
+  group: push-alerts
+  cancel-in-progress: false
+
+jobs:
+  alerts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - name: Send push alerts
+        env:
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+          INGEST_URL: ${{ secrets.INGEST_URL }}
+          INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
+          VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
+        run: npm run alerts -w packages/pipeline

@@ -2,7 +2,9 @@ import { Suspense, lazy, useMemo } from 'react';
 import { Link, useParams } from '@tanstack/react-router';
 import { analyse, dropPartial, indicatorPanel, latestSignals, mergeNews, type CrossEvent, type ScoreParts } from '@ichimoku/core';
 import { ApiError } from './api';
-import { Change, ErrorBlock, FreshnessBadge } from './components';
+import { Change, ErrorBlock, FreshnessBadge, Star } from './components';
+import { toBoardRow } from './board';
+import { useUI } from './store';
 import { useCandles, useLiveQuotes, useMarket, useNews, useSnapshot } from './data';
 import { NewsRow } from './News';
 import { BAND_LABEL, pct, rupees, tone } from './format';
@@ -28,6 +30,8 @@ export function Stock() {
   const quote = live.data?.quotes.find((q) => q.key === key);
   const plan = snap.data?.plans?.find((p) => p.key === key);
   const news = useNews([key]);
+  const watchMeta = useUI((s) => (s.watchlist.includes(key) ? s.watchMeta[key] : undefined));
+  const board = row ? toBoardRow(row, quote, watchMeta) : null;
 
   const analysis = useMemo(() => {
     if (!candles.data) return null;
@@ -39,7 +43,8 @@ export function Stock() {
     <div className="mb-3">
       <Link to="/scanner" className="text-sm text-muted underline">← Scanner</Link>
       <div className="mt-1 flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight">{row?.sym ?? key.split('|')[1]}</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">{row?.sym ?? watchMeta?.sym ?? key.split('|')[1]}</h1>
+        <Star row={row ?? { key, sym: watchMeta?.sym ?? key.split('|')[1] ?? key }} price={quote?.ltp ?? row?.close} />
         {row && <span className="text-muted">{row.name}</span>}
         <FreshnessBadge quote={quote} marketOpen={market.open} tokenValid={market.tokenValid} />
       </div>
@@ -47,6 +52,12 @@ export function Stock() {
         <span>{rupees(quote?.ltp ?? row?.close)}</span>
         {(quote ?? row) && <Change quote={quote?.change != null ? quote : undefined} row={row} className="text-base" />}
       </div>
+      {(board?.sinceSignal != null || board?.sinceAdded != null) && (
+        <div className="mt-2 flex flex-wrap gap-2 text-sm">
+          {board?.sinceSignal != null && <span className="rounded-lg border border-line px-2 py-1">Since signal <b className={board.sinceSignal >= 0 ? 'text-bull' : 'text-bear'}>{pct(board.sinceSignal, 1)}</b> <span className="text-muted">({row!.age} sessions, from ₹{board.signalPrice!.toFixed(2)})</span></span>}
+          {board?.sinceAdded != null && <span className="rounded-lg border border-line px-2 py-1">Since you starred it <b className={board.sinceAdded >= 0 ? 'text-bull' : 'text-bear'}>{pct(board.sinceAdded, 1)}</b> <span className="text-muted">(from ₹{watchMeta!.price!.toFixed(2)})</span></span>}
+        </div>
+      )}
     </div>
   );
 

@@ -9,6 +9,7 @@
   },
   "scripts": {
     "run": "tsx src/cli.ts",
+    "alerts": "tsx src/alerts-cli.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
   },

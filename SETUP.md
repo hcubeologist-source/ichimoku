@@ -65,6 +65,16 @@ Deploy without GitHub (alternative): `npx wrangler login`, then `npm run build` 
 
 Then Actions → **Daily snapshot** → Run workflow. The most liquid stocks show up in the scanner within minutes; the full run takes about an hour and then repeats every weekday at 17:00 IST.
 
+## 5. Push alerts with the browser closed (optional, 5 minutes)
+
+1. On your computer, in the repo folder: `node tools/gen-vapid.mjs`. It prints `VAPID_PUBLIC_KEY=...` and `VAPID_PRIVATE_KEY=...`. Make them once; changing them later forces every device to turn alerts on again.
+2. Cloudflare Pages → Settings → Variables and secrets (Production): add `VAPID_PUBLIC_KEY` (plain text is fine; it is public). Redeploy.
+3. GitHub → Actions secrets: add `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` (the private key goes **only** here), and optionally `VAPID_SUBJECT` (an https URL or `mailto:` address push services can contact; defaults to `INGEST_URL`).
+4. On each phone/computer: open the site → Settings → **Alerts when the browser is closed** → Turn on, and allow notifications. On iPhone, first Share → Add to Home Screen and open it from there (iOS 16.4+).
+5. Test: Actions → **Push alerts** → Run workflow. The log says `push: N subscriber(s), market open/closed`. Outside market hours it sends nothing on purpose.
+
+The **Push alerts** workflow runs every 10 minutes during NSE hours (GitHub can start scheduled runs a few minutes late) and once after the Daily snapshot for buy-setup changes. It costs about 800 Actions minutes a month: free on a public repo; a private repo on the free plan has 2,000. Without the VAPID secrets it logs "skipped" and exits cleanly.
+
 ## If something looks wrong
 - Open `/api/health`: it shows `mode` (demo/live), D1 status and when the snapshot was last written.
 - Scanner says "No scanner data yet": the workflow has not run or `INGEST_*` values do not match.

@@ -18,3 +18,4 @@ export * from './paper';
 export * from './edge';
 export * from './signals';
 export * from './newsimpact';
+export * from './alerts';

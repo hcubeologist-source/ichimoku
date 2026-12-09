@@ -135,3 +135,89 @@ describe('market routes', () => {
     expect(isPartialDaily('2026-12-07', Date.parse('2026-12-07T16:30:00+05:30'))).toBe(false);
   });
 });
+
+describe('sync', () => {
+  const rows = new Map<string, { value: string; updated_at: number }>();
+  const DB = {
+    prepare: (sql: string) => ({
+      bind: (...a: unknown[]) => ({
+        first: async () => (sql.startsWith('SELECT') ? rows.get(a[0] as string) ?? null : null),
+        run: async () => {
+          if (sql.startsWith('INSERT')) rows.set(a[0] as string, { value: a[1] as string, updated_at: a[2] as number });
+          return {};
+        },
+      }),
+      run: async () => ({}),
+    }),
+  };
+  const e = { ...(env as object), DB } as never;
+  const ID = 'abcdefghijklmnopqrstuvwx';
+  const put = (body: unknown, headers: Record<string, string> = { origin: 'https://x.test', 'x-requested-with': 'ichimoku' }) =>
+    req(`/api/sync/${ID}`, { method: 'PUT', headers, body: JSON.stringify(body) }, e);
+
+  it('round-trips state under a hash of the code, never the code itself', async () => {
+    expect(await (await req(`/api/sync/${ID}`, undefined, e)).json()).toEqual({ state: null });
+    const r = await put({ updatedAt: 5, watchlist: ['NSE_EQ|A'] });
+    expect(r.status).toBe(200);
+    expect([...rows.keys()].some((k) => k.includes(ID))).toBe(false);
+    const g = (await (await req(`/api/sync/${ID}`, undefined, e)).json()) as { state: { watchlist: string[] } };
+    expect(g.state.watchlist).toEqual(['NSE_EQ|A']);
+  });
+  it('rejects short codes, cross-site writes and bad payloads', async () => {
+    expect((await req('/api/sync/short', undefined, e)).status).toBe(400);
+    expect((await put({ updatedAt: 1, watchlist: [] }, { origin: 'https://evil.test', 'x-requested-with': 'ichimoku' })).status).toBe(403);
+    expect((await put({ updatedAt: 1, watchlist: 'x' })).status).toBe(400);
+  });
+});
+
+describe('push subscriptions', () => {
+  const rows = new Map<string, { value: string; updated_at: number }>();
+  const DB = {
+    prepare: (sql: string) => {
+      const exec = (...a: unknown[]) => ({
+        first: async () => {
+          if (sql.includes('COUNT(*)')) return { n: [...rows.keys()].filter((k) => k.startsWith('p:')).length };
+          return sql.startsWith('SELECT') ? rows.get(a[0] as string) ?? null : null;
+        },
+        all: async () => ({ results: [...rows.entries()].filter(([k]) => k.startsWith('p:')).map(([key, v]) => ({ key, value: v.value })) }),
+        run: async () => {
+          if (sql.startsWith('INSERT')) rows.set(a[0] as string, { value: a[1] as string, updated_at: a[2] as number });
+          if (sql.startsWith('DELETE')) rows.delete(a[0] as string);
+          return {};
+        },
+      });
+      return { bind: exec, ...exec() };
+    },
+  };
+  const e = { ...(env as object), DB, INGEST_SECRET: 'sek', VAPID_PUBLIC_KEY: 'PUB' } as never;
+  const ID = 'abcdefghijklmnopqrstuvwxyz0123';
+  const same = { origin: 'https://x.test', 'x-requested-with': 'ichimoku', 'content-type': 'application/json' };
+  const subscription = { endpoint: 'https://fcm.googleapis.com/fcm/send/1', keys: { p256dh: 'BP', auth: 'au' } };
+  const bearer = { authorization: 'Bearer sek', 'content-type': 'application/json' };
+
+  it('serves the public key and stores a subscription next to the synced state', async () => {
+    expect(await (await req('/api/push/key', undefined, e)).json()).toEqual({ publicKey: 'PUB' });
+    expect((await req(`/api/push/${ID}`, { method: 'PUT', headers: same, body: JSON.stringify({ subscription }) }, e)).status).toBe(200);
+    expect(await (await req(`/api/push/${ID}`, undefined, e)).json()).toEqual({ subscribed: true, endpoint: subscription.endpoint });
+    const pkey = [...rows.keys()].find((k) => k.startsWith('p:'))!;
+    rows.set('u:' + pkey.slice(2), { value: JSON.stringify({ watchlist: ['NSE_EQ|A'], updatedAt: 1 }), updated_at: 1 });
+    const list = (await (await req('/api/internal/push/subscribers', { headers: bearer }, e)).json()) as { subscribers: { id: string; state: { watchlist: string[] } }[] };
+    expect(list.subscribers).toHaveLength(1);
+    expect(list.subscribers[0]!.state.watchlist).toEqual(['NSE_EQ|A']);
+  });
+
+  it('records what the job sent and drops dead subscriptions', async () => {
+    const id = [...rows.keys()].find((k) => k.startsWith('p:'))!.slice(2);
+    const rep = await req('/api/internal/push/report', { method: 'POST', headers: bearer, body: JSON.stringify({ updates: [{ id, fired: { x: 1 }, verdicts: { K: 'WATCH' }, verdictDate: 'd' }] }) }, e);
+    expect(await rep.json()).toMatchObject({ updated: 1 });
+    expect(JSON.parse(rows.get('p:' + id)!.value)).toMatchObject({ fired: { x: 1 }, verdicts: { K: 'WATCH' }, verdictDate: 'd' });
+    await req('/api/internal/push/report', { method: 'POST', headers: bearer, body: JSON.stringify({ remove: [id] }) }, e);
+    expect(rows.has('p:' + id)).toBe(false);
+  });
+
+  it('rejects bad subscriptions, cross-site writes and calls without the secret', async () => {
+    expect((await req(`/api/push/${ID}`, { method: 'PUT', headers: same, body: JSON.stringify({ subscription: { endpoint: 'http://x', keys: {} } }) }, e)).status).toBe(400);
+    expect((await req(`/api/push/${ID}`, { method: 'PUT', headers: { ...same, origin: 'https://evil.test' }, body: JSON.stringify({ subscription }) }, e)).status).toBe(403);
+    expect((await req('/api/internal/push/subscribers', { headers: { authorization: 'Bearer nope' } }, e)).status).toBe(401);
+  });
+});

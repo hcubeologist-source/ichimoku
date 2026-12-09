@@ -3,31 +3,22 @@ import { Link } from '@tanstack/react-router';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { relevance, type Quote, type SnapshotRow } from '@ichimoku/core';
 import { ApiError } from './api';
-import { Change, ErrorBlock, FreshnessBadge } from './components';
+import { Change, ErrorBlock, FreshnessBadge, Star } from './components';
+import { toBoardRow } from './board';
 import { useLiveQuotes, useMarket, useSnapshot } from './data';
 import { BAND_LABEL, ago, rupees } from './format';
 import { buildItems, type Item } from './scan';
 import { useUI } from './store';
 
-const SORTS = { rank: 'Relevance', score: 'Ichimoku score', kijun: 'Closest to Kijun', rvol: 'Relative volume', turnover: 'Turnover' } as const;
+const SORTS = { rank: 'Relevance', score: 'Ichimoku score', since: 'Gain since signal', kijun: 'Closest to Kijun', rvol: 'Relative volume', turnover: 'Turnover' } as const;
 const LIQ_STYLE = { GOOD: 'text-bull', OKAY: 'text-warn', POOR: 'text-bear' } as const;
 const LIQ_ICON = { GOOD: '●', OKAY: '◐', POOR: '○' } as const;
-
-function Star({ k }: { k: string }) {
-  const on = useUI((s) => s.watchlist.includes(k));
-  const toggle = useUI((s) => s.toggleWatch);
-  return (
-    <button aria-pressed={on} aria-label={on ? 'Remove from watchlist' : 'Add to watchlist'} onClick={() => toggle(k)} className="flex size-11 shrink-0 items-center justify-center text-lg">
-      {on ? '★' : '☆'}
-    </button>
-  );
-}
 
 function RowView({ r, q, onWhy }: { r: SnapshotRow; q?: Quote; onWhy: (r: SnapshotRow) => void }) {
   const price = q?.ltp ?? r.close;
   return (
     <div className="flex h-full items-center gap-1 border-b border-line pr-2">
-      <Star k={r.key} />
+      <Star row={r} price={q?.ltp} className="!size-11" />
       <Link to="/stock/$key" params={{ key: r.key }} className="grid min-w-0 flex-1 grid-cols-2 items-center gap-x-3 gap-y-0.5 sm:grid-cols-[1.4fr_1fr_0.6fr_0.9fr_0.8fr_0.8fr_0.8fr]">
         <span className="min-w-0">
           <span className="block truncate font-semibold">{r.sym}</span>
@@ -45,12 +36,24 @@ function RowView({ r, q, onWhy }: { r: SnapshotRow; q?: Quote; onWhy: (r: Snapsh
         <span className="hidden text-sm sm:block">{r.kijunPct >= 0 ? '+' : ''}{r.kijunPct}% Kijun</span>
         <span className="hidden text-sm sm:block">RVOL {r.rvol.toFixed(2)}×</span>
         <span className={`hidden text-sm sm:block ${LIQ_STYLE[r.liq]}`}>{LIQ_ICON[r.liq]} {r.liq.toLowerCase()} · ₹{r.turnoverCr}Cr</span>
-        <span className="hidden text-sm sm:block">{r.age ? `${r.age}d old` : '—'}</span>
+        <SinceSignal r={r} q={q} className="hidden text-sm sm:block" />
       </Link>
       <button onClick={() => onWhy(r)} aria-label={`Why ${r.sym} ranks ${r.rank}`} className="min-h-11 min-w-11 rounded-xl border border-line px-2 text-xs">
         #{r.rank}
       </button>
     </div>
+  );
+}
+
+/** Gain since the current setup started, live. Replaces the bare "N days old". */
+export function SinceSignal({ r, q, className = '' }: { r: SnapshotRow; q?: Quote; className?: string }) {
+  const b = toBoardRow(r, q, undefined);
+  if (b.sinceSignal == null) return <span className={`${className} text-muted`}>—</span>;
+  return (
+    <span className={className} title={`Setup started ${r.age} session${r.age === 1 ? '' : 's'} ago near ₹${b.signalPrice!.toFixed(2)}`}>
+      <span className={`num font-semibold ${b.sinceSignal >= 0 ? 'text-bull' : 'text-bear'}`}>{b.sinceSignal >= 0 ? '+' : ''}{b.sinceSignal.toFixed(1)}%</span>
+      <span className="ml-1 text-xs text-muted">in {r.age}d</span>
+    </span>
   );
 }
 
@@ -137,6 +140,14 @@ export function Scanner() {
       {items.length === 0 ? (
         <p className="rounded-xl border border-line p-4 text-muted">No stocks match these filters. Showing only bullish bands by default.</p>
       ) : (
+        <>
+        <div className="label sticky top-0 z-10 hidden items-center gap-1 border-b border-line bg-bg/95 py-2 pr-2 backdrop-blur sm:flex">
+          <span className="w-11 shrink-0" />
+          <span className="grid flex-1 grid-cols-[1.4fr_1fr_0.6fr_0.9fr_0.8fr_0.8fr_0.8fr] gap-x-3">
+            <span>Stock</span><span>Price · today</span><span>Score</span><span>Kijun</span><span>Volume</span><span>Liquidity</span><span title="Gain since the current setup started">Since signal</span>
+          </span>
+          <span className="min-w-11 text-center">Rank</span>
+        </div>
         <div ref={parentRef} style={{ height: v.getTotalSize(), position: 'relative' }}>
           {visible.map((vi) => {
             const it = items[vi.index]!;
@@ -153,6 +164,7 @@ export function Scanner() {
             );
           })}
         </div>
+        </>
       )}
       {why && <WhySheet r={why} onClose={() => setWhy(null)} />}
     </div>

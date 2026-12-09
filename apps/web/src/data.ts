@@ -36,7 +36,9 @@ export function useMarket(): MarketState {
   const q = useQuery({
     queryKey: ['market-status'],
     queryFn: () => api<{ open: boolean }>('/api/market/status'),
-    refetchInterval: 30_000,
+    // Open/closed changes a few times a day: one shared check a minute is plenty (and spares Upstox's rate limit).
+    refetchInterval: 60_000,
+    staleTime: 50_000,
     retry: false,
   });
   const code = q.error instanceof ApiError ? q.error.code : null;
@@ -48,10 +50,10 @@ export function useMarket(): MarketState {
  * volume and is the fallback when the socket is down (every 10 s, or every 30 s while the socket is streaming).
  * The newer of the two wins for each key, and both pass through the same normaliser.
  */
-export function useLiveQuotes(keys: string[], enabled: boolean) {
+export function useLiveQuotes(keys: string[], enabled: boolean, opts: { max?: number; background?: boolean } = {}) {
   // The key set follows a virtualised list: debounce it so scrolling does not fire one REST call per row shift
   // (that burst is what tripped Upstox's rate limit). Settles 500 ms after the last change.
-  const wanted = [...new Set(keys)].sort().slice(0, 100).join(',');
+  const wanted = [...new Set(keys)].sort().slice(0, opts.max ?? 100).join(',');
   const [settled, setSettled] = useState(wanted);
   useEffect(() => {
     if (wanted === settled) return;
@@ -71,9 +73,12 @@ export function useLiveQuotes(keys: string[], enabled: boolean) {
     refetchInterval: (query) => {
       const err = query.state.error;
       if (err instanceof ApiError && err.code === 'rate_limited') return Math.max(15_000, (Number(err.detail?.retryAfterSec) || 0) * 1000 + 2_000);
-      return wsOpen ? 30_000 : 12_000;
+      if (typeof document !== 'undefined' && document.hidden) return 60_000;
+      // With the websocket streaming, REST only refreshes volume/OHLC: once a minute is enough.
+      return wsOpen ? 60_000 : 15_000;
     },
-    refetchIntervalInBackground: false,
+    // Alerts keep polling (slowly) in a background tab; the websocket closes there after 60 s.
+    refetchIntervalInBackground: !!opts.background,
     // One quick retry for a transient blip; never hammer on rate limits or auth errors.
     retry: (n, e) => n < 1 && !(e instanceof ApiError && ['token_invalid', 'no_credentials', 'rate_limited'].includes(e.code)),
     retryDelay: 1500,
@@ -87,7 +92,13 @@ export function useLiveQuotes(keys: string[], enabled: boolean) {
       const w = ws[k];
       const r = m.get(k);
       if (w && (!r || w.receivedAt >= r.receivedAt)) m.set(k, { ...w, open: w.open ?? r?.open ?? null, high: w.high ?? r?.high ?? null, low: w.low ?? r?.low ?? null, volume: w.volume ?? r?.volume ?? null, prevClose: w.prevClose ?? r?.prevClose ?? null });
+      else if (w?.prevClose && r && r.prevClose !== w.prevClose) {
+        // The exchange feed's previous close beats a REST fill (REST omits it for indices and the worker estimates it).
+        m.set(k, { ...r, prevClose: w.prevClose, change: r.ltp - w.prevClose, changePct: ((r.ltp - w.prevClose) / w.prevClose) * 100 });
+      }
     }
+    // Guard: an index or stock "moving" more than 40% in a day means a wrong previous close, never show it as a move.
+    for (const [k, v] of m) if (v.changePct != null && Math.abs(v.changePct) > 40 && k.includes('_INDEX|')) m.set(k, { ...v, prevClose: null, change: null, changePct: null });
     if (!m.size && !q.data) return undefined;
     for (const [k, v] of m) m.set(k, withPrevClose(v, rowOf.get(k)));
     return { quotes: [...m.values()], asof: Math.max(q.data?.asof ?? 0, ...[...m.values()].map((x) => x.receivedAt)) };

@@ -12,6 +12,7 @@ const sorters: Record<Filters['sort'], (a: SnapshotRow, b: SnapshotRow) => numbe
   kijun: (a, b) => (a.kijunPct < 0 ? 99 : a.kijunPct) - (b.kijunPct < 0 ? 99 : b.kijunPct),
   rvol: (a, b) => b.rvol - a.rvol,
   turnover: (a, b) => b.turnoverCr - a.turnoverCr,
+  since: (a, b) => (b.age ? b.moveSince : -999) - (a.age ? a.moveSince : -999),
 };
 
 /** Filter, group by Ichimoku band (strongest first) and sort by relevance inside each group. */
