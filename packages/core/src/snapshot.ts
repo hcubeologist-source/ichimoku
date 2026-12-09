@@ -2,6 +2,7 @@ import { analyse, type Band } from './ichimoku';
 import { atr, range52, relativeVolume } from './indicators';
 import type { Instrument } from './instruments';
 import { liveLevels, type LiveLevels } from './livescore';
+import type { Expectation } from './expectation';
 import type { Candle } from './types';
 
 export type Liquidity = 'GOOD' | 'OKAY' | 'POOR';
@@ -47,6 +48,8 @@ export interface SnapshotRow {
   rank: number;
   /** Levels for a live (provisional) score of today's bar; bullish-leaning rows only, to keep the snapshot small. */
   lv?: LiveLevels;
+  /** Expected best gain and its timing from this stock's past signals (shrunk); bullish-leaning rows only. */
+  exp?: Expectation;
 }
 
 export interface RankPart {

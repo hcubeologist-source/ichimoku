@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
-import { relevance, type Quote, type SnapshotRow } from '@ichimoku/core';
+import { addSessions, relevance, type Quote, type SnapshotRow } from '@ichimoku/core';
 import { ApiError } from './api';
 import { Change, ErrorBlock, FreshnessBadge, Star } from './components';
 import { toBoardRow } from './board';
@@ -10,7 +10,7 @@ import { BAND_LABEL, ago, rupees } from './format';
 import { buildItems, type Item } from './scan';
 import { useUI } from './store';
 
-const SORTS = { rank: 'Relevance', score: 'Ichimoku score', since: 'Gain since signal', kijun: 'Closest to Kijun', rvol: 'Relative volume', turnover: 'Turnover' } as const;
+const SORTS = { rank: 'Relevance', score: 'Ichimoku score', since: 'Gain since signal', expected: 'Expected gain', kijun: 'Closest to Kijun', rvol: 'Relative volume', turnover: 'Turnover' } as const;
 const LIQ_STYLE = { GOOD: 'text-bull', OKAY: 'text-warn', POOR: 'text-bear' } as const;
 const LIQ_ICON = { GOOD: '●', OKAY: '◐', POOR: '○' } as const;
 
@@ -19,7 +19,7 @@ function RowView({ r, q, onWhy }: { r: SnapshotRow; q?: Quote; onWhy: (r: Snapsh
   return (
     <div className="flex h-full items-center gap-1 border-b border-line pr-2">
       <Star row={r} price={q?.ltp} className="!size-11" />
-      <Link to="/stock/$key" params={{ key: r.key }} className="grid min-w-0 flex-1 grid-cols-2 items-center gap-x-3 gap-y-0.5 sm:grid-cols-[1.4fr_1fr_0.6fr_0.9fr_0.8fr_0.8fr_0.8fr]">
+      <Link to="/stock/$key" params={{ key: r.key }} className="grid min-w-0 flex-1 grid-cols-2 items-center gap-x-3 gap-y-0.5 sm:grid-cols-[1.4fr_1fr_0.6fr_0.8fr_0.7fr_0.8fr_0.8fr_0.9fr]">
         <span className="min-w-0">
           <span className="block truncate font-semibold">{r.sym}</span>
           <span className="block truncate text-xs text-muted">{r.name}</span>
@@ -37,11 +37,29 @@ function RowView({ r, q, onWhy }: { r: SnapshotRow; q?: Quote; onWhy: (r: Snapsh
         <span className="hidden text-sm sm:block">RVOL {r.rvol.toFixed(2)}×</span>
         <span className={`hidden text-sm sm:block ${LIQ_STYLE[r.liq]}`}>{LIQ_ICON[r.liq]} {r.liq.toLowerCase()} · ₹{r.turnoverCr}Cr</span>
         <SinceSignal r={r} q={q} className="hidden text-sm sm:block" />
+        <Expected r={r} className="hidden text-sm sm:block" />
       </Link>
       <button onClick={() => onWhy(r)} aria-label={`Why ${r.sym} ranks ${r.rank}`} className="min-h-11 min-w-11 rounded-xl border border-line px-2 text-xs">
         #{r.rank}
       </button>
     </div>
+  );
+}
+
+/**
+ * Expected best gain for a fresh entry today and the date it typically came by, from this stock's past signals
+ * (shrunk towards all stocks). The date counts trading sessions from the next session; holidays are not skipped.
+ */
+export function Expected({ r, className = '' }: { r: SnapshotRow; className?: string }) {
+  const e = r.exp;
+  if (!e || !r.date) return <span className={`${className} text-muted`} title="Shown for bullish-leaning stocks after the next daily run">—</span>;
+  const by = addSessions(r.date, Math.max(1, Math.round(e.d)));
+  const label = new Date(by + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  return (
+    <span className={className} title={`After ${e.n} past signals on this stock (blended with all stocks): best gain averaged ${e.g >= 0 ? '+' : ''}${e.g}% and typically came by session ${Math.round(e.d)}. Reached +5% before the stop ${(e.p * 100).toFixed(0)}% of the time. An average of best highs, not a promise.`}>
+      <span className="num font-semibold text-bull">{e.g >= 0 ? '+' : ''}{e.g.toFixed(1)}%</span>
+      <span className="ml-1 text-xs text-muted">by {label}</span>
+    </span>
   );
 }
 
@@ -115,6 +133,14 @@ export function Scanner() {
         <FreshnessBadge quote={live.data?.quotes.length ? { ts: Math.max(...live.data.quotes.map((q) => q.ts)) } : undefined} marketOpen={market.open} tokenValid={market.tokenValid} />
         {age > 36 * 3600_000 && <span className="rounded-xl border border-warn px-2 py-0.5 text-xs text-warn">⚠ snapshot is {ago(d.asof)}: pipeline may have failed</span>}
       </div>
+      {d.evidence?.accuracy && (
+        <p className="mb-3 text-xs text-muted" title="Each stock's older 70% of signals built the expectation; its newer 30% graded it. Nothing graded was used to make the number.">
+          Expected gain, tested on {d.evidence.accuracy.n.toLocaleString('en-IN')} later signals it had not seen: reached in{' '}
+          <span className="text-fg">{Math.round(d.evidence.accuracy.reachedGain * 100)}%</span>, by the date in{' '}
+          <span className="text-fg">{Math.round(d.evidence.accuracy.reachedByDate * 100)}%</span>, typical miss ±{d.evidence.accuracy.medianErrorPts} pts.
+          Highest-expectation third ran {d.evidence.accuracy.topThirdGain}% vs {d.evidence.accuracy.bottomThirdGain}% for the lowest.
+        </p>
+      )}
       {!d.complete && (
         <div role="status" className="mb-3 rounded-xl border border-warn/60 p-2 text-sm">
           ◐ Partial snapshot: {d.progress.done}/{d.progress.total} stocks processed (most liquid first). More appear automatically.
@@ -143,8 +169,8 @@ export function Scanner() {
         <>
         <div className="label sticky top-0 z-10 hidden items-center gap-1 border-b border-line bg-bg/95 py-2 pr-2 backdrop-blur sm:flex">
           <span className="w-11 shrink-0" />
-          <span className="grid flex-1 grid-cols-[1.4fr_1fr_0.6fr_0.9fr_0.8fr_0.8fr_0.8fr] gap-x-3">
-            <span>Stock</span><span>Price · today</span><span>Score</span><span>Kijun</span><span>Volume</span><span>Liquidity</span><span title="Gain since the current setup started">Since signal</span>
+          <span className="grid flex-1 grid-cols-[1.4fr_1fr_0.6fr_0.8fr_0.7fr_0.8fr_0.8fr_0.9fr] gap-x-3">
+            <span>Stock</span><span>Price · today</span><span>Score</span><span>Kijun</span><span>Volume</span><span>Liquidity</span><span title="Gain since the current setup started">Since signal</span><span title="Expected best gain from this stock's past signals, and the date it typically came by (counting from the signal's next session)">Expected · by</span>
           </span>
           <span className="min-w-11 text-center">Rank</span>
         </div>

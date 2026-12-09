@@ -1,6 +1,6 @@
 import {
-  Priority, adjustIfNeeded, chunk as chunkOf, mergeNews, backtestProfile, breadthOf, buildPlan, buildSnapshotRow, evidenceOf, regimeOf, buildUniverse, chunk, dropPartial, istDate, parseUpstoxDate, suspiciousGaps,
-  type Candle, type EventCheck, type NewsItem, type Evidence, type NewsCheck, type Instrument, type RawInstrument, type RegimeResult, type SnapshotRow, type Trade, type TradePlan,
+  Priority, adjustIfNeeded, chunk as chunkOf, mergeNews, backtestProfile, breadthOf, buildPlan, buildSnapshotRow, evidenceOf, expectOf, expectationAccuracy, priorOf, regimeOf, buildUniverse, chunk, dropPartial, istDate, parseUpstoxDate, suspiciousGaps,
+  type Candle, type EventCheck, type NewsItem, type Evidence, type ExpectationAccuracy, type NewsCheck, type Instrument, type RawInstrument, type RegimeResult, type SnapshotRow, type Trade, type TradePlan,
 } from '@ichimoku/core';
 import type { OhlcQuote, UpstoxClient } from '@ichimoku/upstox';
 
@@ -22,7 +22,7 @@ export interface Payload {
   stats: Record<string, number>;
   /** Present only on the final publish. */
   regime?: RegimeResult | null;
-  evidence?: { pooled: Evidence } | null;
+  evidence?: { pooled: Evidence; accuracy?: ExpectationAccuracy | null } | null;
   plans?: TradePlan[];
   /** Market feed: latest headlines across plan candidates and the most liquid names, newest first. */
   news?: FeedNews[];
@@ -188,6 +188,11 @@ export async function runPipeline(d: Deps) {
   }
   const evidence = evidenceOf(pooled);
   log(`evidence: ${evidence.all.n} pooled trades, net expectancy ${evidence.all.expectancyPct.toFixed(2)}%, hit5 ${(evidence.all.hit[5]! * 100).toFixed(0)}%`);
+  // Expected gain and timing for every bullish-leaning row, and how accurate that expectation was out of sample.
+  const expPrior = priorOf(pooled);
+  for (const r of all) if (r.score >= 2) r.exp = expectOf(tradesByKey.get(r.key) ?? [], expPrior);
+  const accuracy = expectationAccuracy(tradesByKey);
+  if (accuracy) log(`expectation accuracy (out of sample, ${accuracy.n} signals): reached expected gain ${(accuracy.reachedGain * 100).toFixed(0)}%, by expected date ${(accuracy.reachedByDate * 100).toFixed(0)}%, median error ${accuracy.medianErrorPts} pts, top third ${accuracy.topThirdGain}% vs bottom third ${accuracy.bottomThirdGain}%`);
 
   const plans: TradePlan[] = [];
   let intelCalls = 0;
@@ -243,7 +248,7 @@ export async function runPipeline(d: Deps) {
   feed.sort((a, b) => b.ts - a.ts);
   log(`intel lookups: ${intelCalls}`);
   log(`plans: ${plans.length} (${plans.filter((p) => p.verdict === 'BUY_SETUP').length} BUY SETUP)`);
-  await d.publish({ asof: d.now(), rows: all, complete: true, progress: { done, total: order.length }, stats: { ...stats }, regime, evidence: { pooled: evidence }, plans, news: feed.slice(0, 250) });
+  await d.publish({ asof: d.now(), rows: all, complete: true, progress: { done, total: order.length }, stats: { ...stats }, regime, evidence: { pooled: evidence, accuracy }, plans, news: feed.slice(0, 250) });
   log(`done: ${rows.size} rows; ${JSON.stringify(stats)}`);
   return { rows: [...rows.values()], stats };
 }

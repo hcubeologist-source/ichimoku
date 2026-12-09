@@ -17,7 +17,7 @@ export interface Filters {
   volSurge: boolean;
   /** 0-2% above Kijun: tight stop possible. */
   nearKijun: boolean;
-  sort: 'rank' | 'score' | 'kijun' | 'rvol' | 'turnover' | 'since';
+  sort: 'rank' | 'score' | 'kijun' | 'rvol' | 'turnover' | 'since' | 'expected';
 }
 
 export const DEFAULT_FILTERS: Filters = { search: '', bands: [], liq: [], exchange: 'ALL', confirmedOnly: false, watchlistOnly: false, fresh: false, volSurge: false, nearKijun: false, sort: 'rank' };

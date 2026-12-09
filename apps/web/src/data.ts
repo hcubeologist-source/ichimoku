@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, api } from './api';
 import { useEffect, useMemo, useState } from 'react';
-import { withPrevClose, type Candle, type Evidence, type NewsItem, type Quote, type RegimeResult, type SnapshotRow, type TradePlan } from '@ichimoku/core';
+import { withPrevClose, type Candle, type Evidence, type ExpectationAccuracy, type NewsItem, type Quote, type RegimeResult, type SnapshotRow, type TradePlan } from '@ichimoku/core';
 import { useFeedKeys, useLive } from './live';
 
 export type FeedNews = NewsItem & { key: string; sym: string };
@@ -12,7 +12,7 @@ export interface SnapshotPayload {
   complete: boolean;
   progress: { done: number; total: number };
   regime?: RegimeResult | null;
-  evidence?: { pooled: Evidence } | null;
+  evidence?: { pooled: Evidence; accuracy?: ExpectationAccuracy | null } | null;
   plans?: TradePlan[];
   news?: FeedNews[];
 }

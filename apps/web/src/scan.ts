@@ -13,6 +13,7 @@ const sorters: Record<Filters['sort'], (a: SnapshotRow, b: SnapshotRow) => numbe
   rvol: (a, b) => b.rvol - a.rvol,
   turnover: (a, b) => b.turnoverCr - a.turnoverCr,
   since: (a, b) => (b.age ? b.moveSince : -999) - (a.age ? a.moveSince : -999),
+  expected: (a, b) => (b.exp?.g ?? -999) - (a.exp?.g ?? -999) || b.rank - a.rank,
 };
 
 /** Filter, group by Ichimoku band (strongest first) and sort by relevance inside each group. */
