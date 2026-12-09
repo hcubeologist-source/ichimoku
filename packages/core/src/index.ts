@@ -19,3 +19,4 @@ export * from './edge';
 export * from './signals';
 export * from './newsimpact';
 export * from './alerts';
+export * from './livescore';

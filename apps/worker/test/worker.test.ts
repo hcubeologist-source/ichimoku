@@ -134,6 +134,18 @@ describe('market routes', () => {
     expect(codes.at(-1)).toBe(429);
     expect(await (await req('/api/market/feed-url', ip, live)).json()).toMatchObject({ error: 'rate_limited', retryAfterSec: 30 });
   });
+  it('quotes: a throttled upstream returns remembered prices marked stale, not 429', async () => {
+    const key = 'NSE_EQ%7CINE002A01018';
+    vi.stubGlobal('fetch', async () => Response.json({ status: 'success', data: { 'NSE_EQ:RELIANCE': { last_price: 1500, instrument_token: 'NSE_EQ|INE002A01018', prev_ohlc: { close: 1490 } } } }));
+    expect((await req(`/api/market/quotes?keys=${key}`, undefined, live)).status).toBe(200);
+    // A different key set misses the memory fast path, so this goes upstream and gets throttled.
+    vi.stubGlobal('fetch', async () => new Response('{}', { status: 429 }));
+    const r = await req(`/api/market/quotes?keys=${key},NSE_EQ%7CINE467B01029`, undefined, live);
+    expect(r.status).toBe(200);
+    const j = (await r.json()) as { quotes: { key: string; ltp: number }[]; stale?: boolean };
+    expect(j.stale).toBe(true);
+    expect(j.quotes).toEqual([expect.objectContaining({ key: 'NSE_EQ|INE002A01018', ltp: 1500 })]);
+  });
   it('maps an expired token to 401 token_invalid', async () => {
     vi.stubGlobal('fetch', async () => new Response('{}', { status: 401 }));
     const r = await req('/api/market/status', undefined, live);

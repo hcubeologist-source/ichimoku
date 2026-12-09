@@ -1,3 +1,5 @@
+import { istDate } from './time';
+import { liveScore, type LiveScore } from './livescore';
 /**
  * Alert rules shared by the browser (in-tab alerts) and the scheduled push job (alerts with the browser closed).
  * Pure: every alert's id is its dedupe key, so the same crossing never fires twice, and the browser and a push
@@ -55,6 +57,10 @@ export interface BoardRow {
   watch?: WatchMeta;
   /** % since the stock was starred. */
   sinceAdded: number | null;
+  /** Provisional Ichimoku read of today's unfinished bar from the live price (null outside a session after the snapshot). */
+  now: LiveScore | null;
+  /** Score used for lists: the live one while it exists, else the last close's. */
+  score: number;
 }
 
 /**
@@ -79,7 +85,9 @@ export function toBoardRow(row: SnapshotRow, quote: Quote | undefined, watch: Wa
   const vf = projRvol == null ? 1 : Math.sqrt(Math.min(4, Math.max(0.5, projRvol)));
   const momentum = (dayPct ?? 0) * vf;
   const sinceAdded = watch?.price ? (ltp / watch.price - 1) * 100 : null;
-  return { row, quote, ltp, dayPct, live, signalPrice, sinceSignal, projRvol, momentum, watch, sinceAdded };
+  // Only a quote from a session AFTER the snapshot's last bar describes the unfinished bar the levels were built for.
+  const now = row.lv && quote && row.date && istDate(quote.ts) > row.date ? liveScore(row.lv, quote) : null;
+  return { row, quote, ltp, dayPct, live, signalPrice, sinceSignal, projRvol, momentum, watch, sinceAdded, now, score: now?.score ?? row.score };
 }
 
 /** A starred stock missing from the snapshot (skipped for liquidity, or a partial run): enough to show and alert. */

@@ -125,13 +125,38 @@ market.get('/quotes', async (c) => {
   const keys = (c.req.query('keys') ?? '').split(',').map((k) => k.trim()).filter(Boolean);
   if (keys.length === 0 || keys.length > 500 || !keys.every((k) => KEY_RE.test(k))) return c.json({ error: 'bad_keys' }, 400);
   try {
+    const now = Date.now();
+    // Every page asks for its own key set; if this isolate fetched all of them in the last 4 s, answer from memory.
+    // Only when the site's own Analytics Token serves quotes: a visitor's OAuth token must still be checked upstream.
+    const shared = !!c.env.UPSTOX_ANALYTICS_TOKEN;
+    const fresh = shared ? fromMemory(keys, now - 4000) : [];
+    if (shared && fresh.length === keys.length) return c.json({ quotes: fresh, asof: Math.min(...fresh.map((q) => q.ts)) });
     const r = await withApi(c, (api) => cached(c, 5, () => quotesFor(c, api, keys), undefined, 15 * 60));
     if (!r) return noCreds(c);
+    remember((r.value as { quotes?: Quote[] }).quotes ?? [], now);
     return c.json(r.value);
   } catch (e) {
+    // Throttled or upstream blip: last-known prices (marked stale) beat a 429 for any key this isolate has seen.
+    const old = e instanceof TokenInvalidError || !c.env.UPSTOX_ANALYTICS_TOKEN ? [] : fromMemory(keys, Date.now() - 30 * 60_000);
+    if (old.length) return c.json({ quotes: old, asof: Math.min(...old.map((q) => q.ts)), stale: true });
     return errorResponse(c, e);
   }
 });
+
+/** Per-isolate memory of the last quote per key (free: no KV, no cache calls). */
+const memory = new Map<string, { q: Quote; at: number }>();
+function remember(qs: readonly Quote[], at: number) {
+  for (const q of qs) memory.set(q.key, { q, at });
+  if (memory.size > 6000) for (const k of [...memory.keys()].slice(0, 2000)) memory.delete(k);
+}
+function fromMemory(keys: readonly string[], since: number): Quote[] {
+  const out: Quote[] = [];
+  for (const k of keys) {
+    const m = memory.get(k);
+    if (m && m.at >= since) out.push(m.q);
+  }
+  return out;
+}
 
 async function quotesFor(c: Ctx, api: Api, keys: string[]) {
   const now = Date.now();

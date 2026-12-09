@@ -1,6 +1,7 @@
 import { analyse, type Band } from './ichimoku';
 import { atr, range52, relativeVolume } from './indicators';
 import type { Instrument } from './instruments';
+import { liveLevels, type LiveLevels } from './livescore';
 import type { Candle } from './types';
 
 export type Liquidity = 'GOOD' | 'OKAY' | 'POOR';
@@ -44,6 +45,8 @@ export interface SnapshotRow {
   /** Position inside 52-week range, 0-100. */
   pos52: number;
   rank: number;
+  /** Levels for a live (provisional) score of today's bar; bullish-leaning rows only, to keep the snapshot small. */
+  lv?: LiveLevels;
 }
 
 export interface RankPart {
@@ -112,5 +115,9 @@ export function buildSnapshotRow(inst: Instrument, candles: readonly Candle[]): 
     rank: 0,
   };
   row.rank = relevance(row).total;
+  if (row.score >= 2) {
+    const lv = liveLevels(candles);
+    if (lv) row.lv = lv;
+  }
   return row;
 }

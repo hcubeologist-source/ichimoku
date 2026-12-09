@@ -43,9 +43,15 @@ function Pill({ v, d = 2, className = '' }: { v: number | null | undefined; d?: 
 }
 
 /** Ichimoku score out of 7, number first, with a 7-segment bar that shows half points (6.5). */
-function Score({ score }: { score: number }) {
+function Score({ score, close, live }: { score: number; close?: number; live?: boolean }) {
+  const moved = live && close != null && close !== score;
+  const tip = live
+    ? `Live Ichimoku score ${score} of 7 from the current price (provisional until the 15:30 close). Last close: ${close}.`
+    : `Ichimoku score ${score} of 7 at the last close (cloud, Tenkan/Kijun, span colour, volume, Kijun distance)`;
   return (
-    <span className="inline-flex items-center gap-1.5" title={`Ichimoku score ${score} of 7 (cloud, Tenkan/Kijun, span colour, volume, Kijun distance)`}>
+    <span className="relative inline-flex items-center gap-1.5" title={tip}>
+      {live && <span className="absolute -left-1.5 top-0.5 size-1.5 animate-pulse rounded-full bg-bull" aria-label="live" />}
+      {moved && <span className={cx('num absolute -bottom-3 left-0 text-[10px]', score > close! ? 'text-bull' : 'text-bear')}>{score > close! ? '▲' : '▼'} from {close}</span>}
       <span className={cx('num w-7 text-right text-sm font-bold', score >= 6.5 ? 'text-bull' : score >= 6 ? 'text-fg' : 'text-muted')}>{score}</span>
       <span className="inline-flex gap-[2px]" aria-hidden>
         {Array.from({ length: 7 }, (_, i) => {
@@ -153,13 +159,13 @@ function pick(tab: Tab, rows: Row[]): Row[] {
     case 'odds':
       return [...rows].sort((a, b) =>
         (b.odds?.edge.gainPct ?? -99) - (a.odds?.edge.gainPct ?? -99) ||
-        (b.odds?.edge.evPct ?? -99) - (a.odds?.edge.evPct ?? -99) || (b.odds?.edge.pT1 ?? 0) - (a.odds?.edge.pT1 ?? 0) || b.row.score - a.row.score || b.row.rank - a.row.rank);
+        (b.odds?.edge.evPct ?? -99) - (a.odds?.edge.evPct ?? -99) || (b.odds?.edge.pT1 ?? 0) - (a.odds?.edge.pT1 ?? 0) || b.score - a.score || b.row.rank - a.row.rank);
     case 'momentum':
       return rows.filter((b) => (b.dayPct ?? 0) > 0).sort((a, b) => b.momentum - a.momentum);
     case 'since':
       return rows.filter((b) => b.sinceSignal != null).sort((a, b) => b.sinceSignal! - a.sinceSignal!);
     case 'fresh':
-      return rows.filter((b) => b.row.age > 0 && b.row.age <= 5).sort((a, b) => b.row.score - a.row.score || (b.dayPct ?? 0) - (a.dayPct ?? 0));
+      return rows.filter((b) => b.row.age > 0 && b.row.age <= 5).sort((a, b) => b.score - a.score || (b.dayPct ?? 0) - (a.dayPct ?? 0));
   }
 }
 
@@ -225,7 +231,7 @@ function BoardTable({ rows, limit }: { rows: Row[]; limit: number }) {
                   <span className="block truncate text-xs text-muted">{b.row.name}</span>
                 </Link>
               </td>
-              <td className="px-2"><Score score={b.row.score} /></td>
+              <td className="px-2"><Score score={b.score} close={b.row.score} live={!!b.now} /></td>
               <td className="px-2 text-right">{rupees(b.ltp)}</td>
               <td className="px-2 text-right"><Pill v={b.dayPct} className="!min-w-0" /></td>
               <td className="px-2 text-right">
@@ -270,7 +276,7 @@ function LiveBoard({ universe, odds, liveOk, asof }: { universe: BoardRow[]; odd
   const [tab, setTab] = useState<Tab>('odds');
   const [minScore, setMinScore] = useState<MinScore>(6.5);
   const [more, setMore] = useState(false);
-  const rows = useMemo(() => pick(tab, universe.filter((b) => b.row.score >= minScore).map((b) => ({ ...b, odds: odds.get(b.row.key) }))), [tab, universe, odds, minScore]);
+  const rows = useMemo(() => pick(tab, universe.filter((b) => b.score >= minScore).map((b) => ({ ...b, odds: odds.get(b.row.key) }))), [tab, universe, odds, minScore]);
   return (
     <Card className="min-w-0">
       <div className="mb-3 flex items-start justify-between gap-3">
@@ -339,7 +345,7 @@ function Watchlist({ rows }: { rows: BoardRow[] }) {
               <Link to="/stock/$key" params={{ key: b.row.key }} className="grid grid-cols-[1fr_auto_auto] items-center gap-3 border-b border-line/60 px-4 py-2 last:border-0 hover:bg-surface2/60 sm:px-5">
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-semibold">{b.row.sym}</span>
-                  <span className="num block truncate text-xs text-muted">{rupees(b.ltp)}{b.row.band !== 'NEUTRAL' || b.row.score ? ` · ${b.row.score}/7` : ''}</span>
+                  <span className="num block truncate text-xs text-muted">{rupees(b.ltp)}{b.row.band !== 'NEUTRAL' || b.score ? ` · ${b.score}/7${b.now ? ' live' : ''}` : ''}</span>
                 </span>
                 <Pill v={b.dayPct} />
                 <span className="w-[4.5rem] text-right" title={b.watch?.price ? `${b.watch.backfilled ? 'Tracking from' : 'Added at'} ₹${b.watch.price.toFixed(2)} on ${new Date(b.watch.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : 'Waiting for a live price'}>
@@ -457,7 +463,7 @@ export function Desk() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Desk</h1>
           <p className="text-sm text-muted">
-            {sessionDate} · {market.known ? (market.open ? <span className="text-bull">market open</span> : 'market closed') : 'checking market…'} · Ichimoku signals from the {signalDate} close
+            {sessionDate} · {market.known ? (market.open ? <span className="text-bull">market open</span> : 'market closed') : 'checking market…'} · {market.open ? <>Ichimoku scores <span className="text-bull">live</span> (provisional, confirmed at close) · last confirmed {signalDate}</> : <>Ichimoku signals from the {signalDate} close</>}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
