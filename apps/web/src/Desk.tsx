@@ -134,7 +134,7 @@ function MarketStrip() {
 
 /* ───────────────────────── live board ───────────────────────── */
 
-type Odds = { edge: Edge; verdict: string; t1Pct: number | null; t2Pct: number | null; t3Pct: number | null; stopPct: number | null };
+type Odds = { edge: Edge; verdict: string; t1Pct: number | null; t2Pct: number | null; t3Pct: number | null; stopPct: number | null; hold: number };
 const EMPTY_ODDS = new Map<string, Odds>();
 type Row = BoardRow & { odds?: Odds };
 
@@ -167,18 +167,24 @@ const ROWS = 12;
 const ROW_H = 'h-[52px]';
 
 /** Stock-specific expected gain; falls back to the chart's resistance target until the run-up history exists. */
+/**
+ * Stock-specific expected gain with its timeline; falls back to the chart's resistance target (and the plan's
+ * holding window) until the stock's run-up history exists.
+ */
 function Target({ o }: { o?: Odds }) {
   if (!o) return <span className="text-muted">—</span>;
   const g = o.edge.gainPct;
   const main = g ?? o.t3Pct;
   if (main == null) return <span className="text-muted" title="No resistance above and no run-up history yet">—</span>;
+  const days = g != null && o.edge.gainDays != null ? Math.max(1, Math.round(o.edge.gainDays)) : null;
+  const when = days != null ? `in ~${days}d` : `within ${o.hold}d`;
   const tip = g != null
-    ? `After its ${o.edge.nStock} past signals this stock ran up ${sp(g, 1)} on average (blended with all stocks). Next resistance ${o.t3Pct != null ? sp(o.t3Pct, 1) : 'none'} · stop −${o.stopPct?.toFixed(1)}%`
-    : `Next chart resistance above the entry. Stop −${o.stopPct?.toFixed(1)}%`;
+    ? `After its ${o.edge.nStock} past signals this stock ran up ${sp(g, 1)} on average${days != null ? `, typically by session ${days}` : ''} (blended with all stocks). Next resistance ${o.t3Pct != null ? sp(o.t3Pct, 1) : 'none'} · stop −${o.stopPct?.toFixed(1)}% · time exit after ${o.hold} sessions`
+    : `Next chart resistance above the entry; the plan exits after ${o.hold} sessions if it is not reached. Stop −${o.stopPct?.toFixed(1)}%`;
   return (
     <span title={tip}>
       <span className="font-semibold text-bull">{sp(main, 1)}</span>
-      <span className="block text-[10px] leading-3 text-muted">{g != null && o.t3Pct != null ? `res ${sp(o.t3Pct, 1)}` : `stop −${o.stopPct?.toFixed(1)}%`}</span>
+      <span className="block text-[10px] leading-3 text-muted">{when} · stop −{o.stopPct?.toFixed(1)}%</span>
     </span>
   );
 }
@@ -190,7 +196,7 @@ function BoardTable({ rows, limit }: { rows: Row[]; limit: number }) {
       {/* Fixed column widths: switching tabs never moves the columns. */}
       <table className="num w-full min-w-[740px] table-fixed text-sm">
         <colgroup>
-          <col className="w-10" /><col /><col className="w-[76px]" /><col className="w-[84px]" /><col className="w-[74px]" /><col className="w-[86px]" /><col className="w-[52px]" /><col className="w-[86px]" /><col className="w-[68px]" /><col className="w-[52px]" />
+          <col className="w-10" /><col /><col className="w-[76px]" /><col className="w-[84px]" /><col className="w-[74px]" /><col className="w-[86px]" /><col className="w-[52px]" /><col className="w-[104px]" /><col className="w-[68px]" /><col className="w-[52px]" />
         </colgroup>
         <thead>
           <tr className="label border-b border-line text-left [&>th]:whitespace-nowrap [&>th]:px-2 [&>th]:pb-2 [&>th]:font-semibold">
@@ -410,7 +416,7 @@ export function Desk() {
     for (const p of d.plans) if (vOf(p) === 'WATCH') for (const g of p.gates) if (g.status !== 'PASS' && g.id !== 'adv') blockers.set(g.label, (blockers.get(g.label) ?? 0) + 1);
     const odds = rankByEdge(d.plans.filter((p) => vOf(p) !== 'NO_TRADE'), d.evidence?.pooled, vOf).slice(0, 8);
     const up = (t: number, p: TradePlan) => (p.entry.trigger > 0 ? (t / p.entry.trigger - 1) * 100 : null);
-    const edges = new Map<string, Odds>(d.plans.map((p) => [p.key, { edge: edgeOf(p, d.evidence?.pooled), verdict: vOf(p), t1Pct: up(p.targets.t1, p), t2Pct: up(p.targets.t2, p), t3Pct: p.targets.t3 != null ? up(p.targets.t3, p) : null, stopPct: p.stopPct }]));
+    const edges = new Map<string, Odds>(d.plans.map((p) => [p.key, { edge: edgeOf(p, d.evidence?.pooled), verdict: vOf(p), t1Pct: up(p.targets.t1, p), t2Pct: up(p.targets.t2, p), t3Pct: p.targets.t3 != null ? up(p.targets.t3, p) : null, stopPct: p.stopPct, hold: p.holdSessions }]));
     return { verdicts, buys, watchN, alloc, odds, edges, blockers: [...blockers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4) };
   }, [d, settings]);
 

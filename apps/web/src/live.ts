@@ -30,6 +30,8 @@ class Feed {
   private refs = new Map<string, number>();
   private subscribed = new Set<string>();
   private retry = 0;
+  /** True while a connect is awaiting its feed URL: a second connect then would open a second socket. */
+  private connecting = false;
   /** When the socket opened: a connection only counts as healthy (resets backoff) after 30 s. */
   private openedAt = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -89,15 +91,18 @@ class Feed {
   }
 
   private async connect() {
+    if (this.connecting || this.ws) return;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
     set({ status: this.retry ? 'reconnecting' : 'connecting' });
     let url: string;
+    this.connecting = true;
     try {
       url = (await api<{ url: string }>('/api/market/feed-url')).url;
     } catch (e) {
+      this.connecting = false;
       const code = e instanceof ApiError ? e.code : 'network';
       if (code === 'no_credentials' || code === 'token_invalid') {
         set({ status: 'unavailable', detail: code });
@@ -111,6 +116,8 @@ class Feed {
       const ra = e instanceof ApiError && typeof e.detail?.retryAfterSec === 'number' ? e.detail.retryAfterSec * 1000 : 0;
       return this.scheduleReconnect(code, ra);
     }
+    this.connecting = false;
+    if (this.ws || !this.refs.size) return;
     let ws: WebSocket;
     try {
       ws = new WebSocket(url);

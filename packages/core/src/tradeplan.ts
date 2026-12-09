@@ -61,7 +61,7 @@ export interface TradePlan {
   holdSessions: number;
   evidence: Evidence | null;
   /** mfePct: average best gain reached (high vs entry) within the holding window after this stock's past signals. */
-  stockEvidence: { n: number; hit5: number; expectancyPct: number; mfePct?: number } | null;
+  stockEvidence: { n: number; hit5: number; expectancyPct: number; mfePct?: number; mfeDays?: number } | null;
   news: NewsCheck | null;
   events: EventCheck | null;
 }

@@ -62,7 +62,8 @@ export function useLiveQuotes(keys: string[], enabled: boolean, opts: { max?: nu
   }, [wanted, settled]);
   const sorted = settled ? settled.split(',') : [];
   useFeedKeys(sorted, enabled);
-  const wsOpen = useLive((s) => s.status === 'open');
+  // Streaming = the socket is open AND ticks arrived recently; an open but silent socket must not slow REST down.
+  const wsOpen = useLive((s) => s.status === 'open' && s.lastTick != null && Date.now() - s.lastTick < 15_000);
   const snap = useSnapshot();
   const rowOf = useMemo(() => new Map((snap.data?.rows ?? []).map((r) => [r.key, r])), [snap.data]);
   const ws = useLive((s) => s.quotes);
@@ -74,8 +75,9 @@ export function useLiveQuotes(keys: string[], enabled: boolean, opts: { max?: nu
       const err = query.state.error;
       if (err instanceof ApiError && err.code === 'rate_limited') return Math.max(15_000, (Number(err.detail?.retryAfterSec) || 0) * 1000 + 2_000);
       if (typeof document !== 'undefined' && document.hidden) return 60_000;
-      // With the websocket streaming, REST only refreshes volume/OHLC: once a minute is enough.
-      return wsOpen ? 60_000 : 15_000;
+      // With the websocket streaming, REST only refreshes volume/OHLC. Without it, REST is the live source: the
+      // worker edge-caches each key set for 5 s, so every open page shares one Upstox call per 5 s.
+      return wsOpen ? 60_000 : 6_000;
     },
     // Alerts keep polling (slowly) in a background tab; the websocket closes there after 60 s.
     refetchIntervalInBackground: !!opts.background,

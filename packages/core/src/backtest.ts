@@ -31,6 +31,8 @@ export interface Trade {
   reason: 'TARGET' | 'STOP' | 'GAP_STOP' | 'TIME';
   days: number;
   mfePct: number;
+  /** Session (1 = entry day) on which the best high was first made. */
+  mfeDay: number;
   maePct: number;
   /** Net of slippage and full Indian charges, % of entry value. */
   netPct: number;
@@ -57,6 +59,7 @@ export function simulateTrade(c: readonly Candle[], signalIdx: number, stopFor: 
   let reason: Trade['reason'] = 'TIME';
   let exitDay = 0;
   let mfe = entry;
+  let mfeDay = 0;
   let mae = entry;
   const last = Math.min(c.length - 1, ei + p.maxHold - 1);
   for (let j = ei; j <= last; j++) {
@@ -73,7 +76,7 @@ export function simulateTrade(c: readonly Candle[], signalIdx: number, stopFor: 
       break;
     }
     mae = Math.min(mae, b.low);
-    mfe = Math.max(mfe, b.high);
+    if (b.high > mfe) [mfe, mfeDay] = [b.high, day];
     for (const t of p.targetsPct) if (reached[t] === null && b.high >= entry * (1 + t / 100)) reached[t] = day;
     if (exit === undefined && b.high >= entry * (1 + p.exitTargetPct / 100)) {
       [exit, reason, exitDay] = [entry * (1 + p.exitTargetPct / 100) * (1 - p.slippagePct / 100), 'TARGET', day];
@@ -93,6 +96,7 @@ export function simulateTrade(c: readonly Candle[], signalIdx: number, stopFor: 
     reason,
     days: exitDay,
     mfePct: ((mfe - entry) / entry) * 100,
+    mfeDay,
     maePct: ((mae - entry) / entry) * 100,
     netPct: (net / (qty * entry)) * 100,
     rMultiple: net / (qty * (entry - stop)),
@@ -111,6 +115,8 @@ export interface Summary {
   profitFactor: number | null;
   avgMaePct: number;
   avgMfePct: number;
+  /** Average session on which the best high came (trades that rose at all). */
+  avgMfeDays?: number;
 }
 export interface Evidence {
   all: Summary;
@@ -142,6 +148,10 @@ export function summarise(trades: readonly Trade[], probes: number[] = DEFAULT_S
     profitFactor: gl > 0 ? gw / gl : gw > 0 ? null : 0,
     avgMaePct: n ? trades.reduce((s, t) => s + t.maePct, 0) / n : 0,
     avgMfePct: n ? trades.reduce((s, t) => s + t.mfePct, 0) / n : 0,
+    avgMfeDays: (() => {
+      const up = trades.filter((t) => t.mfeDay > 0);
+      return up.length ? up.reduce((s, t) => s + t.mfeDay, 0) / up.length : undefined;
+    })(),
   };
 }
 

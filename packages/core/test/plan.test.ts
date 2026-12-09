@@ -75,7 +75,7 @@ describe('profile backtest and evidence', () => {
   });
   it('illiquid names produce no trades', () => expect(backtestProfile(grow(260, 0.002, 100))).toHaveLength(0));
   it('70/30 chronological split and the 30-trade sufficiency flag', () => {
-    const mk = (i: number, net: number): Trade => ({ signalDate: day(i), entryDate: day(i + 1), entry: 100, stop: 97, exit: 100, reason: 'TIME', days: 3, mfePct: 1, maePct: -1, netPct: net, rMultiple: net / 3, reached: { 5: net > 0 ? 2 : null, 6: null, 7: null } });
+    const mk = (i: number, net: number): Trade => ({ signalDate: day(i), entryDate: day(i + 1), entry: 100, stop: 97, exit: 100, reason: 'TIME', days: 3, mfePct: 1, mfeDay: 1, maePct: -1, netPct: net, rMultiple: net / 3, reached: { 5: net > 0 ? 2 : null, 6: null, 7: null } });
     const trades = Array.from({ length: 40 }, (_, i) => mk(i, i < 28 ? 1 : -1));
     const e = evidenceOf(trades);
     expect(e.inSample.n).toBe(28);
@@ -103,7 +103,7 @@ describe('regime', () => {
 describe('trade plan', () => {
   const candles = grow(260, 0.002);
   const row = buildSnapshotRow(inst, candles)!;
-  const good: Evidence = evidenceOf(Array.from({ length: 60 }, (_, i) => ({ signalDate: day(i), entryDate: day(i + 1), entry: 100, stop: 98, exit: 105, reason: 'TARGET' as const, days: 4, mfePct: 6, maePct: -1, netPct: 1.2, rMultiple: 0.6, reached: { 5: 4, 6: 6, 7: null } })));
+  const good: Evidence = evidenceOf(Array.from({ length: 60 }, (_, i) => ({ signalDate: day(i), entryDate: day(i + 1), entry: 100, stop: 98, exit: 105, reason: 'TARGET' as const, days: 4, mfePct: 6, mfeDay: 1, maePct: -1, netPct: 1.2, rMultiple: 0.6, reached: { 5: 4, 6: 6, 7: null } })));
   it('builds entry, stop, targets with sane geometry and net R:R', () => {
     const p = buildPlan({ row, candles, regime: 'RISK_ON', evidence: good, cfg: { ...DEFAULT_PLAN, requireNewsCheck: false } })!;
     expect(p.stop).toBeLessThan(p.entry.trigger);

@@ -19,6 +19,8 @@ export interface Edge {
    * its past signals, shrunk towards the pooled figure. Null until the stock's own run-up history is known.
    */
   gainPct: number | null;
+  /** Sessions after entry by which that best high typically came (same blending). */
+  gainDays: number | null;
   /** Trades behind the number: this stock's own and the pooled count. */
   nStock: number;
   nPooled: number;
@@ -30,8 +32,8 @@ export interface Edge {
 export function edgeOf(plan: Pick<TradePlan, 'stockEvidence'>, pooled: Evidence | null | undefined, k = EDGE_PRIOR_K): Edge {
   const s = plan.stockEvidence;
   if (!pooled || pooled.all.n === 0) {
-    if (!s || s.n === 0) return { pT1: null, evPct: null, gainPct: null, nStock: 0, nPooled: 0, basis: 'none', confidence: 'LOW' };
-    return { pT1: s.hit5, evPct: s.expectancyPct, gainPct: s.mfePct ?? null, nStock: s.n, nPooled: 0, basis: 'stock+pooled', confidence: s.n >= 30 ? 'MEDIUM' : 'LOW' };
+    if (!s || s.n === 0) return { pT1: null, evPct: null, gainPct: null, gainDays: null, nStock: 0, nPooled: 0, basis: 'none', confidence: 'LOW' };
+    return { pT1: s.hit5, evPct: s.expectancyPct, gainPct: s.mfePct ?? null, gainDays: s.mfeDays ?? null, nStock: s.n, nPooled: 0, basis: 'stock+pooled', confidence: s.n >= 30 ? 'MEDIUM' : 'LOW' };
   }
   const p0 = pooled.all.hit[5] ?? 0;
   const e0 = pooled.all.expectancyPct;
@@ -40,8 +42,10 @@ export function edgeOf(plan: Pick<TradePlan, 'stockEvidence'>, pooled: Evidence 
   const evPct = n ? (s!.expectancyPct * n + e0 * k) / (n + k) : e0;
   const g0 = pooled.all.avgMfePct;
   const gainPct = n && s!.mfePct != null ? (s!.mfePct * n + g0 * k) / (n + k) : null;
+  const d0 = pooled.all.avgMfeDays;
+  const gainDays = gainPct != null && s!.mfeDays != null ? (d0 != null ? (s!.mfeDays * n + d0 * k) / (n + k) : s!.mfeDays) : null;
   const confidence = !pooled.sufficient ? 'LOW' : n >= 15 ? 'HIGH' : n >= 5 ? 'MEDIUM' : 'LOW';
-  return { pT1, evPct, gainPct, nStock: n, nPooled: pooled.all.n, basis: n ? 'stock+pooled' : 'pooled', confidence };
+  return { pT1, evPct, gainPct, gainDays, nStock: n, nPooled: pooled.all.n, basis: n ? 'stock+pooled' : 'pooled', confidence };
 }
 
 /**
