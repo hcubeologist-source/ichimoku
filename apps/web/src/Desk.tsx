@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { allocate, DEFAULT_ALLOC, effectiveVerdict, rankByEdge, type Quote, type TradePlan } from '@ichimoku/core';
+import { allocate, DEFAULT_ALLOC, edgeOf, effectiveVerdict, rankByEdge, type Edge, type Quote, type TradePlan } from '@ichimoku/core';
 import { ApiError } from './api';
 import { useAlerts } from './alerts';
 import { useBoard, type BoardRow } from './board';
 import { ErrorBlock, FreshnessBadge, Star } from './components';
 import { useLiveQuotes, useMarket, useSnapshot } from './data';
-import { BAND_LABEL, ago, lakhCrore, pct, rupees, rupees0 } from './format';
+import { ago, lakhCrore, pct, rupees, rupees0 } from './format';
 import { askPermission, notifySupported } from './Notifications';
 import { enablePush, pushSupported } from './push';
 import { PlanCard, VerdictChip } from './PlanCard';
@@ -42,10 +42,21 @@ function Pill({ v, d = 2, className = '' }: { v: number | null | undefined; d?: 
   );
 }
 
-function ScoreBar({ score }: { score: number }) {
+/** Ichimoku score out of 7, number first, with a 7-segment bar that shows half points (6.5). */
+function Score({ score }: { score: number }) {
   return (
-    <span className="inline-flex items-center gap-[2px]" title={`Ichimoku score ${score} of 7`} aria-label={`Score ${score} of 7`}>
-      {Array.from({ length: 7 }, (_, i) => <span key={i} className={cx('h-3 w-1 rounded-sm', i < score ? (score >= 6 ? 'bg-bull' : score >= 4 ? 'bg-bull/60' : 'bg-warn/70') : 'bg-line')} />)}
+    <span className="inline-flex items-center gap-1.5" title={`Ichimoku score ${score} of 7 (cloud, Tenkan/Kijun, span colour, volume, Kijun distance)`}>
+      <span className={cx('num w-7 text-right text-sm font-bold', score >= 6.5 ? 'text-bull' : score >= 6 ? 'text-fg' : 'text-muted')}>{score}</span>
+      <span className="inline-flex gap-[2px]" aria-hidden>
+        {Array.from({ length: 7 }, (_, i) => {
+          const fill = Math.min(1, Math.max(0, score - i));
+          return (
+            <span key={i} className="relative h-3 w-1 overflow-hidden rounded-sm bg-line">
+              {fill > 0 && <span className={cx('absolute inset-x-0 bottom-0', score >= 6.5 ? 'bg-bull' : 'bg-bull/60')} style={{ height: `${fill * 100}%` }} />}
+            </span>
+          );
+        })}
+      </span>
     </span>
   );
 }
@@ -83,54 +94,75 @@ function MarketStrip() {
 
 /* ───────────────────────── live board ───────────────────────── */
 
+type Odds = { edge: Edge; verdict: string };
+const EMPTY_ODDS = new Map<string, Odds>();
+type Row = BoardRow & { odds?: Odds };
+
 const TABS = {
-  momentum: { label: 'Momentum now', hint: "Today's move on bullish setups, weighted by volume vs a normal day" },
+  odds: { label: 'Best odds', hint: 'Highest estimated return per trade, from how this exact rule did on each stock before' },
+  momentum: { label: 'Momentum now', hint: "Today's move, weighted by volume vs a normal day" },
   since: { label: 'Top since signal', hint: 'Biggest gain since the current Ichimoku setup started' },
   fresh: { label: 'Fresh signals', hint: 'Setups that started in the last 5 sessions' },
-  strong: { label: 'Strong bullish', hint: 'Score 6-7 of 7, ranked by relevance' },
 } as const;
 type Tab = keyof typeof TABS;
+const SCORES = { 6.5: '7 & 6.5', 6: '6+', 0: 'All bullish' } as const;
+type MinScore = 6.5 | 6 | 0;
 
-function pick(tab: Tab, rows: BoardRow[]): BoardRow[] {
+function pick(tab: Tab, rows: Row[]): Row[] {
   switch (tab) {
+    case 'odds':
+      return [...rows].sort((a, b) =>
+        (b.odds?.edge.evPct ?? -99) - (a.odds?.edge.evPct ?? -99) || (b.odds?.edge.pT1 ?? 0) - (a.odds?.edge.pT1 ?? 0) || b.row.score - a.row.score || b.row.rank - a.row.rank);
     case 'momentum':
       return rows.filter((b) => (b.dayPct ?? 0) > 0).sort((a, b) => b.momentum - a.momentum);
     case 'since':
       return rows.filter((b) => b.sinceSignal != null).sort((a, b) => b.sinceSignal! - a.sinceSignal!);
     case 'fresh':
-      return rows.filter((b) => b.row.age > 0 && b.row.age <= 5).sort((a, b) => (b.dayPct ?? 0) - (a.dayPct ?? 0));
-    case 'strong':
-      return rows.filter((b) => b.row.band === 'STRONG_BULLISH').sort((a, b) => b.row.rank - a.row.rank);
+      return rows.filter((b) => b.row.age > 0 && b.row.age <= 5).sort((a, b) => b.row.score - a.row.score || (b.dayPct ?? 0) - (a.dayPct ?? 0));
   }
 }
 
-function BoardTable({ rows, limit }: { rows: BoardRow[]; limit: number }) {
+const ROWS = 12;
+const ROW_H = 'h-[52px]';
+
+function BoardTable({ rows, limit }: { rows: Row[]; limit: number }) {
+  const shown = rows.slice(0, limit);
   return (
     <div className="-mx-4 overflow-x-auto sm:-mx-5">
-      <table className="num w-full min-w-[640px] text-sm">
+      {/* Fixed column widths: switching tabs never moves the columns. */}
+      <table className="num w-full min-w-[700px] table-fixed text-sm">
+        <colgroup>
+          <col className="w-10" /><col /><col className="w-[82px]" /><col className="w-[88px]" /><col className="w-[78px]" /><col className="w-[92px]" /><col className="w-[56px]" /><col className="w-[76px]" /><col className="w-[60px]" />
+        </colgroup>
         <thead>
-          <tr className="label border-b border-line text-left [&>th]:px-2 [&>th]:pb-2 [&>th:first-child]:pl-4 sm:[&>th:first-child]:pl-5">
-            <th className="w-10"></th>
+          <tr className="label border-b border-line text-left [&>th]:whitespace-nowrap [&>th]:px-2 [&>th]:pb-2 [&>th]:font-semibold">
+            <th></th>
             <th>Stock</th>
+            <th>Score</th>
             <th className="text-right">Price</th>
             <th className="text-right">Today</th>
             <th className="text-right" title="Gain since the current setup started">Since signal</th>
-            <th className="text-right" title="Volume so far vs a normal day, adjusted for time of day">Volume</th>
-            <th className="pr-4 sm:pr-5">Setup</th>
+            <th className="text-right" title="How often this setup on this stock reached +5% before the stop (its own history blended with all stocks)">Win %</th>
+            <th className="text-right" title="Average net return per trade for this setup on this stock, after charges (historical estimate)">Est. return</th>
+            <th className="pr-4 text-right sm:pr-5" title="Volume so far vs a normal day, adjusted for time of day">Vol</th>
           </tr>
         </thead>
         <tbody>
-          {rows.slice(0, limit).map((b) => (
-            <tr key={b.row.key} className="group border-b border-line/60 last:border-0 hover:bg-surface2/60">
-              <td className="py-1.5 pl-2 sm:pl-3"><Star row={b.row} price={b.ltp} /></td>
+          {shown.map((b) => (
+            <tr key={b.row.key} className={cx('group border-b border-line/60 hover:bg-surface2/60', ROW_H)}>
+              <td className="pl-1.5 sm:pl-2.5"><Star row={b.row} price={b.ltp} /></td>
               <td className="px-2">
                 <Link to="/stock/$key" params={{ key: b.row.key }} className="block min-w-0">
-                  <span className="font-semibold group-hover:underline">{b.row.sym}</span>
-                  <span className="block max-w-[14rem] truncate text-xs text-muted">{b.row.name}</span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="truncate font-semibold group-hover:underline">{b.row.sym}</span>
+                    {b.odds?.verdict === 'BUY_SETUP' && <Chip tone="bull">BUY</Chip>}
+                  </span>
+                  <span className="block truncate text-xs text-muted">{b.row.name}</span>
                 </Link>
               </td>
+              <td className="px-2"><Score score={b.row.score} /></td>
               <td className="px-2 text-right">{rupees(b.ltp)}</td>
-              <td className="px-2 text-right"><Pill v={b.dayPct} /></td>
+              <td className="px-2 text-right"><Pill v={b.dayPct} className="!min-w-0" /></td>
               <td className="px-2 text-right">
                 {b.sinceSignal == null ? <span className="text-muted">—</span> : (
                   <span title={`Setup started ${b.row.age} session(s) ago near ₹${b.signalPrice!.toFixed(2)}`}>
@@ -140,11 +172,24 @@ function BoardTable({ rows, limit }: { rows: BoardRow[]; limit: number }) {
                 )}
               </td>
               <td className="px-2 text-right">
-                {b.projRvol != null ? <span className={cx(b.projRvol >= 2 ? 'font-semibold text-accent' : b.projRvol >= 1.2 ? 'text-fg' : 'text-muted')}>{b.projRvol.toFixed(1)}×</span> : <span className="text-muted">{b.row.rvol.toFixed(1)}× <span className="text-[10px]">prev</span></span>}
+                {b.odds?.edge.pT1 != null ? (
+                  <span className={cx('font-semibold', b.odds.edge.pT1 >= 0.4 ? 'text-bull' : b.odds.edge.pT1 >= 0.3 ? 'text-fg' : 'text-muted')} title={`${b.odds.edge.nStock} past trades on this stock · ${b.odds.edge.confidence.toLowerCase()} confidence`}>
+                    {(b.odds.edge.pT1 * 100).toFixed(0)}%
+                  </span>
+                ) : <span className="text-muted" title="Not a trade-plan candidate today: no estimate">—</span>}
               </td>
-              <td className="pr-4 sm:pr-5">
-                <span className="flex items-center gap-2"><ScoreBar score={b.row.score} /><span className="hidden text-xs text-muted md:inline">{BAND_LABEL[b.row.band]}</span></span>
+              <td className="px-2 text-right">
+                {b.odds?.edge.evPct != null ? <span className={cx('font-semibold', toneText(b.odds.edge.evPct))}>{sp(b.odds.edge.evPct, 2)}</span> : <span className="text-muted">—</span>}
               </td>
+              <td className="pr-4 text-right sm:pr-5">
+                {b.projRvol != null ? <span className={cx(b.projRvol >= 2 ? 'font-semibold text-accent' : b.projRvol >= 1.2 ? 'text-fg' : 'text-muted')}>{b.projRvol.toFixed(1)}×</span> : <span className="text-muted" title="Previous session">{b.row.rvol.toFixed(1)}×</span>}
+              </td>
+            </tr>
+          ))}
+          {/* Keep the card the same height on every tab. */}
+          {shown.length < Math.min(limit, ROWS) && Array.from({ length: Math.min(limit, ROWS) - shown.length }, (_, i) => (
+            <tr key={`pad${i}`} className={ROW_H} aria-hidden>
+              {i === 0 && shown.length === 0 ? <td colSpan={9} className="text-center text-sm text-muted">Nothing in this list right now.</td> : <td colSpan={9} />}
             </tr>
           ))}
         </tbody>
@@ -153,38 +198,44 @@ function BoardTable({ rows, limit }: { rows: BoardRow[]; limit: number }) {
   );
 }
 
-function LiveBoard({ universe, liveOk, asof }: { universe: BoardRow[]; liveOk: boolean; asof: number | null }) {
-  const [tab, setTab] = useState<Tab>('momentum');
+function LiveBoard({ universe, odds, liveOk, asof }: { universe: BoardRow[]; odds: Map<string, Odds>; liveOk: boolean; asof: number | null }) {
+  const [tab, setTab] = useState<Tab>('odds');
+  const [minScore, setMinScore] = useState<MinScore>(6.5);
   const [more, setMore] = useState(false);
-  const rows = useMemo(() => pick(tab, universe), [tab, universe]);
+  const rows = useMemo(() => pick(tab, universe.filter((b) => b.row.score >= minScore).map((b) => ({ ...b, odds: odds.get(b.row.key) }))), [tab, universe, odds, minScore]);
   return (
-    <Card className="lg:col-span-2">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-base font-semibold tracking-tight">Market movers</h2>
-          <p className="text-xs text-muted">{TABS[tab].hint}.{asof ? ` Prices ${ago(asof)}.` : ''}{!liveOk && ' Live prices unavailable: showing last close.'}</p>
+    <Card className="min-w-0">
+      <div className="mb-3 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold tracking-tight">Top setups</h2>
+          <p className="truncate text-xs text-muted">{TABS[tab].hint}.{asof ? ` Prices ${ago(asof)}.` : ''}{!liveOk && ' Live prices unavailable: last close.'}</p>
         </div>
-        <div role="tablist" className="flex flex-wrap gap-1 rounded-xl bg-surface2 p-1">
-          {(Object.keys(TABS) as Tab[]).map((t) => (
-            <button key={t} role="tab" aria-selected={tab === t} onClick={() => { setTab(t); setMore(false); }}
-              className={cx('rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors', tab === t ? 'bg-surface text-fg shadow' : 'text-muted hover:text-fg')}>
-              {TABS[t].label}
+        <div role="group" aria-label="Minimum Ichimoku score" className="flex shrink-0 rounded-lg border border-line p-0.5 text-xs">
+          {([6.5, 6, 0] as MinScore[]).map((s) => (
+            <button key={s} aria-pressed={minScore === s} onClick={() => { setMinScore(s); setMore(false); }}
+              className={cx('rounded-md px-2 py-1 font-semibold', minScore === s ? 'bg-fg text-bg' : 'text-muted hover:text-fg')}>
+              {SCORES[s]}
             </button>
           ))}
         </div>
       </div>
-      {rows.length === 0 ? (
-        <p className="py-8 text-center text-sm text-muted">{tab === 'momentum' ? 'No bullish setup is up today yet.' : 'Nothing in this list today.'}</p>
-      ) : (
-        <>
-          <BoardTable rows={rows} limit={more ? 40 : 12} />
-          {rows.length > 12 && (
-            <button onClick={() => setMore((m) => !m)} className="mt-3 w-full rounded-xl border border-line py-2 text-xs font-semibold text-muted hover:text-fg">
-              {more ? 'Show fewer' : `Show ${Math.min(40, rows.length) - 12} more`}
-            </button>
-          )}
-        </>
-      )}
+      <div role="tablist" className="mb-2 flex flex-wrap gap-x-1 border-b border-line">
+        {(Object.keys(TABS) as Tab[]).map((t) => (
+          <button key={t} role="tab" aria-selected={tab === t} onClick={() => { setTab(t); setMore(false); }}
+            className={cx('-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-semibold outline-none transition-colors', tab === t ? 'border-fg text-fg' : 'border-transparent text-muted hover:text-fg')}>
+            {TABS[t].label}
+          </button>
+        ))}
+      </div>
+      <BoardTable rows={rows} limit={more ? 40 : ROWS} />
+      <div className="mt-3 flex items-center justify-between gap-3 text-xs text-muted">
+        <span>{rows.length} stock{rows.length === 1 ? '' : 's'} · win chance = reached +5% before the stop in past signals; past results, not a promise</span>
+        {rows.length > ROWS && (
+          <button onClick={() => setMore((m) => !m)} className="shrink-0 rounded-lg border border-line px-3 py-1.5 font-semibold hover:text-fg">
+            {more ? 'Show fewer' : `Show ${Math.min(40, rows.length) - ROWS} more`}
+          </button>
+        )}
+      </div>
     </Card>
   );
 }
@@ -296,7 +347,8 @@ export function Desk() {
     const blockers = new Map<string, number>();
     for (const p of d.plans) if (vOf(p) === 'WATCH') for (const g of p.gates) if (g.status !== 'PASS' && g.id !== 'adv') blockers.set(g.label, (blockers.get(g.label) ?? 0) + 1);
     const odds = rankByEdge(d.plans.filter((p) => vOf(p) !== 'NO_TRADE'), d.evidence?.pooled, vOf).slice(0, 8);
-    return { verdicts, buys, watchN, alloc, odds, blockers: [...blockers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4) };
+    const edges = new Map<string, Odds>(d.plans.map((p) => [p.key, { edge: edgeOf(p, d.evidence?.pooled), verdict: vOf(p) }]));
+    return { verdicts, buys, watchN, alloc, odds, edges, blockers: [...blockers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4) };
   }, [d, settings]);
 
   const liveBy = useMemo(() => new Map(universe.map((b) => [b.row.key, b])), [universe]);
@@ -378,8 +430,8 @@ export function Desk() {
       </div>
 
       {/* movers + watchlist */}
-      <div className="grid items-start gap-4 lg:grid-cols-3">
-        <LiveBoard universe={universe} liveOk={!live.isError || !!live.data} asof={asof} />
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_330px]">
+        <LiveBoard universe={universe} odds={view?.edges ?? EMPTY_ODDS} liveOk={!live.isError || !!live.data} asof={asof} />
         <div className="order-first space-y-4 lg:order-none">
           <Watchlist rows={watch} />
           <RecentAlerts />

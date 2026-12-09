@@ -89,9 +89,16 @@ export function stubRow(key: string, meta: WatchMeta | undefined, q: Quote | und
     score: 0, band: 'NEUTRAL', conf: 0, cloud: 'INSIDE', kijunPct: 0, atrPct: 0, rvol: 0, turnoverCr: 0, liq: 'OKAY', age: 0, moveSince: 0, pos52: 0, rank: 0 };
 }
 
-/** Bullish, tradable-liquidity names most likely to matter today: the live universe for momentum and alerts. */
+/**
+ * Bullish, tradable-liquidity names most likely to matter today: the live universe for momentum and alerts.
+ * Every stock scoring 6.5 or 7 is always in it (the Desk's default list), then the rest by relevance up to `n`.
+ */
 export function candidates(rows: readonly SnapshotRow[], n = 120): SnapshotRow[] {
-  return rows.filter((r) => BULLISH_BANDS.has(r.band) && r.liq !== 'POOR').sort((a, b) => b.rank - a.rank || b.turnoverCr - a.turnoverCr).slice(0, n);
+  const byRank = (a: SnapshotRow, b: SnapshotRow) => b.rank - a.rank || b.turnoverCr - a.turnoverCr;
+  const ok = rows.filter((r) => BULLISH_BANDS.has(r.band) && r.liq !== 'POOR');
+  const top = ok.filter((r) => r.score >= 6.5).sort(byRank);
+  const rest = ok.filter((r) => r.score < 6.5).sort(byRank);
+  return [...top, ...rest].slice(0, Math.max(n, top.length));
 }
 
 export type AlertKind = 'day' | 'since' | 'momentum' | 'setup' | 'news';
