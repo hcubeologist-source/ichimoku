@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { allocate, DEFAULT_ALLOC, edgeOf, effectiveVerdict, rankByEdge, type Edge, type Quote, type TradePlan } from '@ichimoku/core';
 import { ApiError } from './api';
@@ -63,43 +63,83 @@ function Score({ score }: { score: number }) {
 
 /* ───────────────────────── market strip ───────────────────────── */
 
+/** Flashes green/red briefly whenever the value changes, so live ticks are visible even on a flat day. */
+function useFlash(v: number | undefined) {
+  const prev = useRef(v);
+  const [cls, setCls] = useState('');
+  useEffect(() => {
+    if (v == null || prev.current == null || v === prev.current) {
+      prev.current = v;
+      return;
+    }
+    setCls(v > prev.current ? 'tick-up' : 'tick-down');
+    prev.current = v;
+    const t = setTimeout(() => setCls(''), 700);
+    return () => clearTimeout(t);
+  }, [v]);
+  return cls;
+}
+
+function IndexTile({ label, x, vix, error }: { label: string; x?: Quote; vix: boolean; error: string | null }) {
+  const flash = useFlash(x?.ltp);
+  const dir = x?.change == null ? 0 : vix ? -x.change : x.change;
+  const tc = dir > 0 ? 'text-bull' : dir < 0 ? 'text-bear' : 'text-muted';
+  // Where the price sits in today's range: makes intraday movement visible even when the % barely changes.
+  const range = x?.high != null && x.low != null && x.high > x.low ? (x.ltp - x.low) / (x.high - x.low) : null;
+  return (
+    <>
+      <div className="label">{label}</div>
+      {x ? (
+        <>
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
+            <span className={cx('num rounded px-0.5 text-lg font-semibold transition-colors', flash)}>{px(x.ltp)}</span>
+            <span className={cx('num text-xs font-semibold', tc)}>
+              {x.change == null ? '—' : `${x.change > 0 ? '▲ +' : x.change < 0 ? '▼ −' : ''}${Math.abs(x.change).toFixed(2)} (${sp(x.changePct)})`}
+            </span>
+          </div>
+          {range != null && (
+            <div className="mt-1.5 flex items-center gap-1.5 text-[10px] text-muted" title={`Today's range ${px(x.low!)} – ${px(x.high!)}`}>
+              <span className="num">L</span>
+              <span className="relative h-1 flex-1 rounded-full bg-line">
+                <span className={cx('absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full', vix ? 'bg-warn' : 'bg-fg')} style={{ left: `${Math.round(range * 100)}%` }} />
+              </span>
+              <span className="num">H</span>
+            </div>
+          )}
+        </>
+      ) : error ? (
+        <div className="mt-1.5 text-xs text-muted">{error}</div>
+      ) : (
+        <Skeleton className="mt-1.5 h-6 w-28" />
+      )}
+    </>
+  );
+}
+
 function MarketStrip() {
   const market = useMarket();
   const q = useLiveQuotes(INDICES.map((i) => i.key), market.tokenValid);
   const m = new Map<string, Quote>((q.data?.quotes ?? []).map((x) => [x.key, x]));
+  const error = q.isError && !q.data ? (q.error instanceof ApiError && q.error.code === 'token_invalid' ? 'Reconnect Upstox' : 'Waiting for data…') : null;
   return (
     <div className="grid grid-cols-2 overflow-hidden rounded-2xl border border-line bg-surface sm:grid-cols-4">
-      {INDICES.map((i, n) => {
-        const x = m.get(i.key);
-        const vix = i.label === 'INDIA VIX';
-        return (
-          <div key={i.key} className={cx('px-4 py-3', n % 2 === 1 && 'border-l border-line', n >= 2 && 'border-t border-line sm:border-t-0', n === 2 && 'sm:border-l')}>
-            <div className="label">{i.label}</div>
-            {x ? (
-              <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
-                <span className="num text-lg font-semibold">{px(x.ltp)}</span>
-                <span className={cx('num text-xs font-medium', vix ? toneText(-(x.changePct ?? 0)) : toneText(x.changePct))}>{sp(x.changePct)}</span>
-              </div>
-            ) : q.isError && !q.data ? (
-              <div className="mt-1.5 text-xs text-muted">{q.error instanceof ApiError && q.error.code === 'token_invalid' ? 'Reconnect Upstox' : 'Waiting for data…'}</div>
-            ) : (
-              <Skeleton className="mt-1.5 h-6 w-28" />
-            )}
-          </div>
-        );
-      })}
+      {INDICES.map((i, n) => (
+        <div key={i.key} className={cx('min-w-0 px-4 py-3', n % 2 === 1 && 'border-l border-line', n >= 2 && 'border-t border-line sm:border-t-0', n === 2 && 'sm:border-l')}>
+          <IndexTile label={i.label} x={m.get(i.key)} vix={i.label === 'INDIA VIX'} error={error} />
+        </div>
+      ))}
     </div>
   );
 }
 
 /* ───────────────────────── live board ───────────────────────── */
 
-type Odds = { edge: Edge; verdict: string };
+type Odds = { edge: Edge; verdict: string; t1Pct: number | null; t2Pct: number | null; stopPct: number | null };
 const EMPTY_ODDS = new Map<string, Odds>();
 type Row = BoardRow & { odds?: Odds };
 
 const TABS = {
-  odds: { label: 'Best odds', hint: 'Highest estimated return per trade, from how this exact rule did on each stock before' },
+  odds: { label: 'Best odds', hint: 'Best average result per trade, then win chance, from how this exact rule did on each stock before' },
   momentum: { label: 'Momentum now', hint: "Today's move, weighted by volume vs a normal day" },
   since: { label: 'Top since signal', hint: 'Biggest gain since the current Ichimoku setup started' },
   fresh: { label: 'Fresh signals', hint: 'Setups that started in the last 5 sessions' },
@@ -130,9 +170,9 @@ function BoardTable({ rows, limit }: { rows: Row[]; limit: number }) {
   return (
     <div className="-mx-4 overflow-x-auto sm:-mx-5">
       {/* Fixed column widths: switching tabs never moves the columns. */}
-      <table className="num w-full min-w-[700px] table-fixed text-sm">
+      <table className="num w-full min-w-[740px] table-fixed text-sm">
         <colgroup>
-          <col className="w-10" /><col /><col className="w-[82px]" /><col className="w-[88px]" /><col className="w-[78px]" /><col className="w-[92px]" /><col className="w-[56px]" /><col className="w-[76px]" /><col className="w-[60px]" />
+          <col className="w-10" /><col /><col className="w-[76px]" /><col className="w-[84px]" /><col className="w-[74px]" /><col className="w-[86px]" /><col className="w-[52px]" /><col className="w-[86px]" /><col className="w-[68px]" /><col className="w-[52px]" />
         </colgroup>
         <thead>
           <tr className="label border-b border-line text-left [&>th]:whitespace-nowrap [&>th]:px-2 [&>th]:pb-2 [&>th]:font-semibold">
@@ -143,7 +183,8 @@ function BoardTable({ rows, limit }: { rows: Row[]; limit: number }) {
             <th className="text-right">Today</th>
             <th className="text-right" title="Gain since the current setup started">Since signal</th>
             <th className="text-right" title="How often this setup on this stock reached +5% before the stop (its own history blended with all stocks)">Win %</th>
-            <th className="text-right" title="Average net return per trade for this setup on this stock, after charges (historical estimate)">Est. return</th>
+            <th className="text-right" title="Profit at the plan's targets if the trade works (T1 / T2 above the entry trigger), and the loss at the stop if it does not">Target</th>
+            <th className="text-right" title="Average result per trade for this setup on this stock after charges, counting the losers too (historical)">Avg/trade</th>
             <th className="pr-4 text-right sm:pr-5" title="Volume so far vs a normal day, adjusted for time of day">Vol</th>
           </tr>
         </thead>
@@ -179,6 +220,14 @@ function BoardTable({ rows, limit }: { rows: Row[]; limit: number }) {
                 ) : <span className="text-muted" title="Not a trade-plan candidate today: no estimate">—</span>}
               </td>
               <td className="px-2 text-right">
+                {b.odds?.t2Pct != null ? (
+                  <span title={`T1 ${sp(b.odds.t1Pct, 1)} · T2 ${sp(b.odds.t2Pct, 1)} · stop −${b.odds.stopPct?.toFixed(1)}%`}>
+                    <span className="font-semibold text-bull">{sp(b.odds.t2Pct, 1)}</span>
+                    <span className="block text-[10px] leading-3 text-muted">stop −{b.odds.stopPct?.toFixed(1)}%</span>
+                  </span>
+                ) : <span className="text-muted">—</span>}
+              </td>
+              <td className="px-2 text-right">
                 {b.odds?.edge.evPct != null ? <span className={cx('font-semibold', toneText(b.odds.edge.evPct))}>{sp(b.odds.edge.evPct, 2)}</span> : <span className="text-muted">—</span>}
               </td>
               <td className="pr-4 text-right sm:pr-5">
@@ -189,7 +238,7 @@ function BoardTable({ rows, limit }: { rows: Row[]; limit: number }) {
           {/* Keep the card the same height on every tab. */}
           {shown.length < Math.min(limit, ROWS) && Array.from({ length: Math.min(limit, ROWS) - shown.length }, (_, i) => (
             <tr key={`pad${i}`} className={ROW_H} aria-hidden>
-              {i === 0 && shown.length === 0 ? <td colSpan={9} className="text-center text-sm text-muted">Nothing in this list right now.</td> : <td colSpan={9} />}
+              {i === 0 && shown.length === 0 ? <td colSpan={10} className="text-center text-sm text-muted">Nothing in this list right now.</td> : <td colSpan={10} />}
             </tr>
           ))}
         </tbody>
@@ -229,7 +278,7 @@ function LiveBoard({ universe, odds, liveOk, asof }: { universe: BoardRow[]; odd
       </div>
       <BoardTable rows={rows} limit={more ? 40 : ROWS} />
       <div className="mt-3 flex items-center justify-between gap-3 text-xs text-muted">
-        <span>{rows.length} stock{rows.length === 1 ? '' : 's'} · win chance = reached +5% before the stop in past signals; past results, not a promise</span>
+        <span>{rows.length} stock{rows.length === 1 ? '' : 's'} · Win % = reached +5% before the stop in past signals · Avg/trade counts wins and losses · past results, not a promise</span>
         {rows.length > ROWS && (
           <button onClick={() => setMore((m) => !m)} className="shrink-0 rounded-lg border border-line px-3 py-1.5 font-semibold hover:text-fg">
             {more ? 'Show fewer' : `Show ${Math.min(40, rows.length) - ROWS} more`}
@@ -347,11 +396,17 @@ export function Desk() {
     const blockers = new Map<string, number>();
     for (const p of d.plans) if (vOf(p) === 'WATCH') for (const g of p.gates) if (g.status !== 'PASS' && g.id !== 'adv') blockers.set(g.label, (blockers.get(g.label) ?? 0) + 1);
     const odds = rankByEdge(d.plans.filter((p) => vOf(p) !== 'NO_TRADE'), d.evidence?.pooled, vOf).slice(0, 8);
-    const edges = new Map<string, Odds>(d.plans.map((p) => [p.key, { edge: edgeOf(p, d.evidence?.pooled), verdict: vOf(p) }]));
+    const up = (t: number, p: TradePlan) => (p.entry.trigger > 0 ? (t / p.entry.trigger - 1) * 100 : null);
+    const edges = new Map<string, Odds>(d.plans.map((p) => [p.key, { edge: edgeOf(p, d.evidence?.pooled), verdict: vOf(p), t1Pct: up(p.targets.t1, p), t2Pct: up(p.targets.t2, p), stopPct: p.stopPct }]));
     return { verdicts, buys, watchN, alloc, odds, edges, blockers: [...blockers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4) };
   }, [d, settings]);
 
   const liveBy = useMemo(() => new Map(universe.map((b) => [b.row.key, b])), [universe]);
+  // Freshness of the board = its most recently updated price (one quiet stock must not mark everything stale).
+  const newest = useMemo(() => {
+    const ts = (live.data?.quotes ?? []).reduce((m, q) => Math.max(m, q.ts), 0);
+    return ts ? { ts } : undefined;
+  }, [live.data]);
 
   if (snap.isLoading)
     return <div className="space-y-4"><Skeleton className="h-16" /><Skeleton className="h-20" /><div className="grid gap-4 lg:grid-cols-3"><Skeleton className="h-96 lg:col-span-2" /><Skeleton className="h-96" /></div></div>;
@@ -388,7 +443,7 @@ export function Desk() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {!d!.complete && <Chip tone="warn">◐ Partial snapshot {d!.progress.done}/{d!.progress.total}</Chip>}
-          <FreshnessBadge quote={live.data?.quotes[0]} marketOpen={market.open} tokenValid={market.tokenValid} />
+          <FreshnessBadge quote={newest} marketOpen={market.open} tokenValid={market.tokenValid} />
         </div>
       </div>
 

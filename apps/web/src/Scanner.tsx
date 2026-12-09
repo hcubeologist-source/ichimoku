@@ -112,7 +112,7 @@ export function Scanner() {
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
         <h1 className="text-2xl font-semibold tracking-tight">Scanner</h1>
         <span className="text-muted">{d.rows.length} stocks · snapshot {ago(d.asof)}</span>
-        <FreshnessBadge quote={live.data?.quotes[0]} marketOpen={market.open} tokenValid={market.tokenValid} />
+        <FreshnessBadge quote={live.data?.quotes.length ? { ts: Math.max(...live.data.quotes.map((q) => q.ts)) } : undefined} marketOpen={market.open} tokenValid={market.tokenValid} />
         {age > 36 * 3600_000 && <span className="rounded-xl border border-warn px-2 py-0.5 text-xs text-warn">⚠ snapshot is {ago(d.asof)}: pipeline may have failed</span>}
       </div>
       {!d.complete && (

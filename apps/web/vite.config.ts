@@ -29,6 +29,16 @@ export default defineConfig({
     }),
   ],
   // API_PROXY=https://<your-site> previews the UI against a deployed API (read-only market data).
-  server: { proxy: { '/api': { target: process.env.API_PROXY ?? 'http://localhost:8787', changeOrigin: true, ws: false } } },
+  server: {
+    proxy: {
+      '/api': {
+        target: process.env.API_PROXY ?? 'http://localhost:8787',
+        changeOrigin: true,
+        ws: false,
+        // Same-site checks compare Origin with the API's host: present the target's origin in local preview.
+        configure: (proxy) => proxy.on('proxyReq', (req) => req.getHeader('origin') && req.setHeader('origin', new URL(process.env.API_PROXY ?? 'http://localhost:8787').origin)),
+      },
+    },
+  },
   build: { chunkSizeWarningLimit: 200 },
 });

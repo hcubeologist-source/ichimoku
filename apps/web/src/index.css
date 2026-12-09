@@ -57,6 +57,8 @@ body {
 button, a { -webkit-tap-highlight-color: transparent; }
 
 @keyframes shimmer { 0% { opacity: 0.55; } 50% { opacity: 1; } 100% { opacity: 0.55; } }
+.tick-up { background: color-mix(in srgb, var(--bull) 22%, transparent); }
+.tick-down { background: color-mix(in srgb, var(--bear) 22%, transparent); }
 .skeleton { background: var(--surface2); border-radius: 10px; animation: shimmer 1.4s ease-in-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {
