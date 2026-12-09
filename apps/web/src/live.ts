@@ -30,6 +30,8 @@ class Feed {
   private refs = new Map<string, number>();
   private subscribed = new Set<string>();
   private retry = 0;
+  /** When the socket opened: a connection only counts as healthy (resets backoff) after 30 s. */
+  private openedAt = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private hiddenTimer: ReturnType<typeof setTimeout> | null = null;
   private pending = new Map<string, Quote>();
@@ -106,7 +108,8 @@ class Feed {
         }, 5 * 60_000);
         return;
       }
-      return this.scheduleReconnect(code);
+      const ra = e instanceof ApiError && typeof e.detail?.retryAfterSec === 'number' ? e.detail.retryAfterSec * 1000 : 0;
+      return this.scheduleReconnect(code, ra);
     }
     let ws: WebSocket;
     try {
@@ -118,7 +121,7 @@ class Feed {
     this.ws = ws;
     this.subscribed = new Set();
     ws.onopen = () => {
-      this.retry = 0;
+      this.openedAt = Date.now();
       set({ status: 'open', detail: '' });
       this.sync();
     };
@@ -141,6 +144,10 @@ class Feed {
     };
     ws.onclose = () => {
       if (this.ws !== ws) return;
+      // Upstox may accept and then drop the socket (e.g. another tab or device took the connection slot): only a
+      // connection that lived 30 s resets the backoff, so a drop loop slows down instead of hammering /feed-url.
+      if (this.openedAt && Date.now() - this.openedAt > 30_000) this.retry = 0;
+      this.openedAt = 0;
       this.ws = null;
       this.subscribed = new Set();
       set({ subscribed: 0 });
@@ -160,9 +167,10 @@ class Feed {
     set({ quotes, lastTick: Date.now() });
   }
 
-  private scheduleReconnect(detail: string) {
+  private scheduleReconnect(detail: string, atLeastMs = 0) {
     this.retry++;
-    const wait = Math.min(60_000, 1000 * 2 ** Math.min(this.retry, 6)) * (0.75 + Math.random() * 0.5);
+    // 4 s, 8 s, 16 s … up to 2 min; REST polling keeps prices moving meanwhile.
+    const wait = Math.max(atLeastMs, Math.min(120_000, 2000 * 2 ** Math.min(this.retry, 6)) * (0.75 + Math.random() * 0.5));
     set({ status: 'reconnecting', detail });
     this.timer = setTimeout(() => {
       this.timer = null;

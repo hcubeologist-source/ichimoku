@@ -122,6 +122,18 @@ describe('market routes', () => {
     const r2 = await req('/api/market/quotes?keys=NSE_INDEX%7CNifty%2050', { headers: { cookie: `ich_s=${session}` } });
     expect(r2.status).toBe(401);
   });
+  it('feed-url: a throttled authorise does not block quotes, and a reconnect loop is cut off per visitor', async () => {
+    vi.stubGlobal('fetch', async (u: string) =>
+      u.includes('/feed/') ? new Response('{}', { status: 429, headers: { 'retry-after': '60' } })
+        : Response.json({ status: 'success', data: { 'NSE_INDEX:Nifty 500': { last_price: 25000, instrument_token: 'NSE_INDEX|Nifty 500', prev_ohlc: { close: 24900 } } } }));
+    const ip = { headers: { 'cf-connecting-ip': '203.0.113.9' } };
+    expect((await req('/api/market/feed-url', ip, live)).status).toBe(429);
+    expect((await req('/api/market/quotes?keys=NSE_INDEX%7CNifty%20500', undefined, live)).status).toBe(200);
+    const codes: number[] = [];
+    for (let i = 0; i < 7; i++) codes.push((await req('/api/market/feed-url', ip, live)).status);
+    expect(codes.at(-1)).toBe(429);
+    expect(await (await req('/api/market/feed-url', ip, live)).json()).toMatchObject({ error: 'rate_limited', retryAfterSec: 30 });
+  });
   it('maps an expired token to 401 token_invalid', async () => {
     vi.stubGlobal('fetch', async () => new Response('{}', { status: 401 }));
     const r = await req('/api/market/status', undefined, live);

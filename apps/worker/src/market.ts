@@ -12,6 +12,20 @@ import type { AppEnv } from './env';
  */
 const queue = new RequestQueue({ timeoutMs: 7000, maxRetries: 1, baseBackoffMs: 300 });
 const MAX_WAIT_MS = 4000;
+/**
+ * Feed authorisation gets its own queue: a reconnect storm that Upstox throttles must not put quotes and status
+ * into the 429 penalty box. Its own budget is deliberately small (a healthy page needs one URL per connect).
+ */
+const feedQueue = new RequestQueue({ timeoutMs: 7000, maxRetries: 0, limits: [{ max: 2, perMs: 1000 }, { max: 30, perMs: 60_000 }] });
+const feedHits = new Map<string, number[]>();
+/** Per visitor: 6 feed URLs a minute is plenty; more means a reconnect loop. */
+function feedLimited(ip: string, now: number) {
+  const arr = (feedHits.get(ip) ?? []).filter((t) => t > now - 60_000);
+  arr.push(now);
+  feedHits.set(ip, arr);
+  if (feedHits.size > 5000) feedHits.clear();
+  return arr.length > 6;
+}
 
 const KEY_RE = /^(NSE|BSE)_(EQ|INDEX)\|[A-Za-z0-9 &_.-]{1,40}$/;
 
@@ -34,13 +48,13 @@ async function tokens(c: Ctx): Promise<{ token: string; source: string }[]> {
 
 type Api = UpstoxClient;
 /** Runs `fn` with each available token until one is accepted. Returns null when there are no credentials at all. */
-async function withApi<T>(c: Ctx, fn: (api: Api, source: string) => Promise<T>): Promise<{ value: T } | null> {
+async function withApi<T>(c: Ctx, fn: (api: Api, source: string) => Promise<T>, q: RequestQueue = queue): Promise<{ value: T } | null> {
   const list = await tokens(c);
   if (!list.length) return null;
   let last: unknown;
   for (const t of list) {
     try {
-      return { value: await fn(new UpstoxClient({ token: t.token, queue }), t.source) };
+      return { value: await fn(new UpstoxClient({ token: t.token, queue: q }), t.source) };
     } catch (e) {
       last = e;
       if (!(e instanceof TokenInvalidError)) throw e;
@@ -52,6 +66,7 @@ async function withApi<T>(c: Ctx, fn: (api: Api, source: string) => Promise<T>):
 export function errorResponse(c: Ctx, e: unknown) {
   if (e instanceof TokenInvalidError) return c.json({ error: 'token_invalid', message: 'Reconnect Upstox' }, 401);
   if (e instanceof RateLimitedError) return c.json({ error: 'rate_limited', retryAfterSec: Math.ceil(e.waitMs / 1000) }, 429);
+  if (e instanceof HttpError && e.status === 429) return c.json({ error: 'rate_limited', retryAfterSec: Math.max(15, Math.ceil((e.retryAfterMs ?? 0) / 1000)) }, 429);
   if (e instanceof TimeoutError) return c.json({ error: 'upstream_timeout' }, 504);
   if (e instanceof HttpError) return c.json({ error: 'upstream_error', status: e.status }, 502);
   return c.json({ error: 'internal' }, 500);
@@ -196,7 +211,8 @@ market.get('/news', async (c) => {
 /** The wss URL is single-use: issue a fresh one for every connect and never cache it. */
 market.get('/feed-url', async (c) => {
   try {
-    const r = await withApi(c, async (api, source) => ({ url: await api.feedUrl({ maxWaitMs: MAX_WAIT_MS }), source }));
+    if (feedLimited(c.req.header('cf-connecting-ip') ?? 'local', Date.now())) return c.json({ error: 'rate_limited', retryAfterSec: 30 }, 429);
+    const r = await withApi(c, async (api, source) => ({ url: await api.feedUrl({ maxWaitMs: MAX_WAIT_MS }), source }), feedQueue);
     if (!r) return noCreds(c);
     return c.json(r.value);
   } catch (e) {
