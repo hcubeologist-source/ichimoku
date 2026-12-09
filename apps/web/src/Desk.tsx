@@ -134,12 +134,12 @@ function MarketStrip() {
 
 /* ───────────────────────── live board ───────────────────────── */
 
-type Odds = { edge: Edge; verdict: string; t1Pct: number | null; t2Pct: number | null; stopPct: number | null };
+type Odds = { edge: Edge; verdict: string; t1Pct: number | null; t2Pct: number | null; t3Pct: number | null; stopPct: number | null };
 const EMPTY_ODDS = new Map<string, Odds>();
 type Row = BoardRow & { odds?: Odds };
 
 const TABS = {
-  odds: { label: 'Best odds', hint: 'Best average result per trade, then win chance, from how this exact rule did on each stock before' },
+  odds: { label: 'Best odds', hint: 'Biggest expected gain, then average result per trade, from how each stock moved after its past signals' },
   momentum: { label: 'Momentum now', hint: "Today's move, weighted by volume vs a normal day" },
   since: { label: 'Top since signal', hint: 'Biggest gain since the current Ichimoku setup started' },
   fresh: { label: 'Fresh signals', hint: 'Setups that started in the last 5 sessions' },
@@ -152,6 +152,7 @@ function pick(tab: Tab, rows: Row[]): Row[] {
   switch (tab) {
     case 'odds':
       return [...rows].sort((a, b) =>
+        (b.odds?.edge.gainPct ?? -99) - (a.odds?.edge.gainPct ?? -99) ||
         (b.odds?.edge.evPct ?? -99) - (a.odds?.edge.evPct ?? -99) || (b.odds?.edge.pT1 ?? 0) - (a.odds?.edge.pT1 ?? 0) || b.row.score - a.row.score || b.row.rank - a.row.rank);
     case 'momentum':
       return rows.filter((b) => (b.dayPct ?? 0) > 0).sort((a, b) => b.momentum - a.momentum);
@@ -164,6 +165,23 @@ function pick(tab: Tab, rows: Row[]): Row[] {
 
 const ROWS = 12;
 const ROW_H = 'h-[52px]';
+
+/** Stock-specific expected gain; falls back to the chart's resistance target until the run-up history exists. */
+function Target({ o }: { o?: Odds }) {
+  if (!o) return <span className="text-muted">—</span>;
+  const g = o.edge.gainPct;
+  const main = g ?? o.t3Pct;
+  if (main == null) return <span className="text-muted" title="No resistance above and no run-up history yet">—</span>;
+  const tip = g != null
+    ? `After its ${o.edge.nStock} past signals this stock ran up ${sp(g, 1)} on average (blended with all stocks). Next resistance ${o.t3Pct != null ? sp(o.t3Pct, 1) : 'none'} · stop −${o.stopPct?.toFixed(1)}%`
+    : `Next chart resistance above the entry. Stop −${o.stopPct?.toFixed(1)}%`;
+  return (
+    <span title={tip}>
+      <span className="font-semibold text-bull">{sp(main, 1)}</span>
+      <span className="block text-[10px] leading-3 text-muted">{g != null && o.t3Pct != null ? `res ${sp(o.t3Pct, 1)}` : `stop −${o.stopPct?.toFixed(1)}%`}</span>
+    </span>
+  );
+}
 
 function BoardTable({ rows, limit }: { rows: Row[]; limit: number }) {
   const shown = rows.slice(0, limit);
@@ -183,7 +201,7 @@ function BoardTable({ rows, limit }: { rows: Row[]; limit: number }) {
             <th className="text-right">Today</th>
             <th className="text-right" title="Gain since the current setup started">Since signal</th>
             <th className="text-right" title="How often this setup on this stock reached +5% before the stop (its own history blended with all stocks)">Win %</th>
-            <th className="text-right" title="Profit at the plan's targets if the trade works (T1 / T2 above the entry trigger), and the loss at the stop if it does not">Target</th>
+            <th className="text-right" title="Expected gain from this stock: how far it typically ran after its own past signals (best high vs entry). Below: the next chart resistance, or the stop.">Target</th>
             <th className="text-right" title="Average result per trade for this setup on this stock after charges, counting the losers too (historical)">Avg/trade</th>
             <th className="pr-4 text-right sm:pr-5" title="Volume so far vs a normal day, adjusted for time of day">Vol</th>
           </tr>
@@ -220,12 +238,7 @@ function BoardTable({ rows, limit }: { rows: Row[]; limit: number }) {
                 ) : <span className="text-muted" title="Not a trade-plan candidate today: no estimate">—</span>}
               </td>
               <td className="px-2 text-right">
-                {b.odds?.t2Pct != null ? (
-                  <span title={`T1 ${sp(b.odds.t1Pct, 1)} · T2 ${sp(b.odds.t2Pct, 1)} · stop −${b.odds.stopPct?.toFixed(1)}%`}>
-                    <span className="font-semibold text-bull">{sp(b.odds.t2Pct, 1)}</span>
-                    <span className="block text-[10px] leading-3 text-muted">stop −{b.odds.stopPct?.toFixed(1)}%</span>
-                  </span>
-                ) : <span className="text-muted">—</span>}
+                <Target o={b.odds} />
               </td>
               <td className="px-2 text-right">
                 {b.odds?.edge.evPct != null ? <span className={cx('font-semibold', toneText(b.odds.edge.evPct))}>{sp(b.odds.edge.evPct, 2)}</span> : <span className="text-muted">—</span>}
@@ -397,7 +410,7 @@ export function Desk() {
     for (const p of d.plans) if (vOf(p) === 'WATCH') for (const g of p.gates) if (g.status !== 'PASS' && g.id !== 'adv') blockers.set(g.label, (blockers.get(g.label) ?? 0) + 1);
     const odds = rankByEdge(d.plans.filter((p) => vOf(p) !== 'NO_TRADE'), d.evidence?.pooled, vOf).slice(0, 8);
     const up = (t: number, p: TradePlan) => (p.entry.trigger > 0 ? (t / p.entry.trigger - 1) * 100 : null);
-    const edges = new Map<string, Odds>(d.plans.map((p) => [p.key, { edge: edgeOf(p, d.evidence?.pooled), verdict: vOf(p), t1Pct: up(p.targets.t1, p), t2Pct: up(p.targets.t2, p), stopPct: p.stopPct }]));
+    const edges = new Map<string, Odds>(d.plans.map((p) => [p.key, { edge: edgeOf(p, d.evidence?.pooled), verdict: vOf(p), t1Pct: up(p.targets.t1, p), t2Pct: up(p.targets.t2, p), t3Pct: p.targets.t3 != null ? up(p.targets.t3, p) : null, stopPct: p.stopPct }]));
     return { verdicts, buys, watchN, alloc, odds, edges, blockers: [...blockers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4) };
   }, [d, settings]);
 

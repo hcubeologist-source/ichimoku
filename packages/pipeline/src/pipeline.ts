@@ -213,7 +213,7 @@ export async function runPipeline(d: Deps) {
     const s = store.get(r.key);
     if (!s) continue;
     const t = tradesByKey.get(r.key) ?? [];
-    const se = t.length ? { n: t.length, hit5: t.filter((x) => x.reached[5] != null).length / t.length, expectancyPct: t.reduce((a, x) => a + x.netPct, 0) / t.length } : null;
+    const se = t.length ? { n: t.length, hit5: t.filter((x) => x.reached[5] != null).length / t.length, expectancyPct: t.reduce((a, x) => a + x.netPct, 0) / t.length, mfePct: t.reduce((a, x) => a + x.mfePct, 0) / t.length } : null;
     const upNews = newsByKey.get(r.key);
     const base = { row: r, candles: dropPartial(s.candles, now), regime: regime.regime, evidence, stockEvidence: se, news: upNews ?? null };
     let plan = buildPlan(base);
