@@ -5,7 +5,7 @@
  */
 import { Hono } from 'hono';
 import { handleBody, type DataSource, type Snapshot } from '@ichimoku/mcp';
-import type { Quote } from '@ichimoku/core';
+import type { Candle, EventCheck, NewsItem, Quote } from '@ichimoku/core';
 import type { AppEnv } from './env';
 import { market } from './market';
 import { readSnapshot } from './scanner';
@@ -28,6 +28,8 @@ mcp.get('/', (c) => c.json({ error: 'Use POST with JSON-RPC (MCP Streamable HTTP
 
 mcp.post('/', async (c) => {
   const db = c.env.DB;
+  const origin = new URL(c.req.url).origin;
+  const sub = (path: string) => market.fetch(new Request(`${origin}${path}`), c.env, c.executionCtx);
   const ds: DataSource = {
     siteUrl: new URL(c.req.url).origin,
     async snapshot() {
@@ -40,12 +42,32 @@ mcp.post('/', async (c) => {
       parsed = { updatedAt: meta.updated_at, data: data as Snapshot };
       return parsed.data;
     },
+    sourceName: 'Upstox (via ichimoku.hcubist.com worker): live quotes, daily candles, corporate actions; daily snapshot from the pipeline',
+    // Through the market routes themselves: same edge cache, rate-limit protection and stale fallback as the web app.
     async quotes(keys) {
-      // Through the market route itself: same edge cache, rate-limit protection and stale fallback as the web app.
-      const url = `${new URL(c.req.url).origin}/quotes?keys=${encodeURIComponent(keys.join(','))}`;
-      const r = await market.fetch(new Request(url), c.env, c.executionCtx);
-      if (!r.ok) return [];
-      return ((await r.json()) as { quotes?: Quote[] }).quotes ?? [];
+      const r = await sub(`/quotes?keys=${encodeURIComponent(keys.join(','))}`);
+      if (!r.ok) throw new Error(`quotes HTTP ${r.status}`);
+      const j = (await r.json()) as { quotes?: Quote[]; stale?: boolean };
+      return { quotes: j.quotes ?? [], stale: !!j.stale };
+    },
+    async candles(key, days) {
+      const r = await sub(`/candles/${encodeURIComponent(key)}?days=${days}`);
+      if (!r.ok) throw new Error(`candles HTTP ${r.status}`);
+      return ((await r.json()) as { candles?: Candle[] }).candles ?? [];
+    },
+    async events(key) {
+      const r = await sub(`/events/${encodeURIComponent(key)}`);
+      if (!r.ok) throw new Error(`events HTTP ${r.status}`);
+      return (await r.json()) as EventCheck;
+    },
+    async news(key) {
+      const r = await sub(`/news?keys=${encodeURIComponent(key)}`);
+      if (!r.ok) throw new Error(`news HTTP ${r.status}`);
+      return ((await r.json()) as { news?: Record<string, NewsItem[]> }).news?.[key] ?? [];
+    },
+    async marketStatus() {
+      const r = await sub('/status');
+      return r.ok ? ((await r.json()) as { status?: string }).status ?? null : null;
     },
   };
   const body = await c.req.json().catch(() => undefined);

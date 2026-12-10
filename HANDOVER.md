@@ -53,6 +53,15 @@ Key verified Upstox facts: Analytics Token is read-only, 1 year, no static IP, e
 - Desk board: 3 views (Best setups, Fresh signals, Moving now), no score chips, no Avg/trade or Vol columns; "Closest to a buy" table removed. Scanner: 4 chips (Best setups on by default, Fresh, Pullback, Watchlist), sort Best/Reward/Upside/Win/Score/Since/Most traded; old saved filters are cleaned on load. Scanner metrics use the last close (the list is sorted on them).
 - **MCP server** (`packages/mcp`, no deps, hand-rolled JSON-RPC): tools market_overview, find_setups, analyze_stock, compare_stocks, search_stocks, market_news; prompt discuss_opportunities. Remote: `POST /api/mcp` on the Worker (stateless Streamable HTTP, CORS *, parsed snapshot cached per isolate). Local: `npm run build:mcp` then `node packages/mcp/dist/ichimoku-mcp.mjs`. Setup for Claude/ChatGPT/Cursor: `docs/MCP.md`. **Watch after deploy:** first MCP call per isolate parses the ~1 MB snapshot; if the free plan's CPU limit trips (error 1102), cache a slimmer MCP view at ingest.
 
+## MCP v2: one computation for web and MCP (2026-12-10)
+
+- **today_pct bug:** Upstox REST quotes come with `prevClose: null`. The MCP then fell back to the snapshot row's own change (yesterday's move: INFY +1.94% while it was -1.97%). The web app filled prev close via `withPrevClose`; the MCP did not. Now both go through `priceView` (core `stockview.ts`).
+- **6.5 score:** the score is a weighted sum with a half point for moderate volume, and the MCP showed the live sum while the app showed the close score. All surfaces now show `displayScore` (whole points); the raw sum is `score_points`. The Scanner shows the live score with the close score under it.
+- **One RVOL:** `rvolOf` (today projected with `sessionFraction`, else last session). `liveScore` takes it as an argument.
+- New core: `stockview.ts` (priceView, rvolOf, displayScore, scoreBreakdown, marketStatusOf), `deep.ts` (ichimokuDetail, dailyBasics, levelsOf, signalHistory, targetBeforeStop, suggestedStops), `metrics.stopOf`. Worker route `GET /api/market/events/:key` (Upstox corporate actions, 6 h cache).
+- MCP: `analyze_stock` works for any symbol (fetches 1200 days of candles and builds the plan when the snapshot has none); new `check_position`. Schema in `README.md`. Tests: `packages/mcp/test/consistency.test.ts`.
+- **Watch after deploy:** `analyze_stock`/`check_position` do about 30 ms of candle work per call (Node measurement), on top of the snapshot parse. If the Worker hits the free-plan CPU limit (error 1102 / "exceeded CPU"), move the deep analysis to the local stdio server or cache per key.
+
 ## Immediate next steps
 1. Owner pushes latest commits; Pages redeploys.
 2. Owner runs Actions > Daily snapshot. Verify the pipeline against real data. Things to confirm and fix from logs: does batch quote `live_ohlc` hold the final daily bar after close (top-up path), are Upstox candles already split-adjusted (log lines `SYMBOL: gaps ... applied= skipped=`), ingest returns ok, `/api/health` `snapshotAsOf` set.

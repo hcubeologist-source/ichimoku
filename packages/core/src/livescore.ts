@@ -8,7 +8,7 @@
  *
  * A live score is provisional: it can change until the close and never counts as confirmation.
  */
-import { DEFAULT_ICHIMOKU, analyse, bandOf, cloudStateOf, type Band, type IchimokuConfig } from './ichimoku';
+import { DEFAULT_ICHIMOKU, analyse, bandOf, cloudStateOf, type Band, type IchimokuConfig, type ScoreParts } from './ichimoku';
 import type { Candle } from './types';
 
 export interface LiveLevels {
@@ -49,16 +49,38 @@ export function liveLevels(candles: readonly Candle[], cfg: IchimokuConfig = DEF
 }
 
 export interface LiveScore {
+  /** Sum of the weighted points (can carry a half point from moderate volume). See `displayScore` for the headline. */
   score: number;
   band: Band;
   cloud: 'ABOVE' | 'INSIDE' | 'BELOW';
   kijunPct: number;
+  /** The five weighted conditions behind `score`, with the values they were judged on. */
+  parts: ScoreParts;
+  values: ScoreValues;
 }
 
-/** Score of today's unfinished bar from the stored levels and a live quote. */
+/** Inputs of each score condition, so a breakdown can say what was compared with what. */
+export interface ScoreValues {
+  price: number;
+  tenkan: number;
+  kijun: number;
+  /** Today's spans (they colour the cloud 26 sessions ahead). */
+  spanA: number;
+  spanB: number;
+  /** The displaced cloud under the bar, which price is compared with. */
+  cloudTop: number;
+  cloudBottom: number;
+  rvol: number | null;
+}
+
+/**
+ * Score of today's unfinished bar from the stored levels and a live quote. `rvol` is today's relative volume from
+ * `rvolOf` (projected to a full day), so the score, the Scanner and the MCP all use the same volume figure.
+ */
 export function liveScore(
   lv: LiveLevels,
-  q: { ltp: number; high?: number | null; low?: number | null; volume?: number | null },
+  q: { ltp: number; high?: number | null; low?: number | null },
+  rvol: number | null,
   cfg: IchimokuConfig = DEFAULT_ICHIMOKU,
 ): LiveScore {
   const hi = Math.max(q.high ?? q.ltp, q.ltp);
@@ -72,10 +94,11 @@ export function liveScore(
   const tk = tenkan > kijun ? 2 : tenkan < kijun ? -1 : 0;
   const colour = sa > sb ? 1 : sa < sb ? -1 : 0;
   const dir = Math.sign(cloud + tk);
-  const rv = lv.v20 > 0 && q.volume != null ? q.volume / lv.v20 : NaN;
-  const volPts = Number.isNaN(rv) ? 0 : rv > cfg.rvolStrong ? 1 : rv > cfg.rvolOk ? 0.5 : 0;
+  const volPts = rvol == null || Number.isNaN(rvol) ? 0 : rvol > cfg.rvolStrong ? 1 : rvol > cfg.rvolOk ? 0.5 : 0;
   const dist = (q.ltp - kijun) / kijun;
   const distPts = dir > 0 ? (dist >= 0 && dist <= cfg.kijunProximity ? 1 : 0) : dir < 0 ? (dist <= 0 && dist >= -cfg.kijunProximity ? -1 : 0) : 0;
-  const score = cloud + tk + colour + dir * volPts + distPts;
-  return { score, band: bandOf(score), cloud: cloudState, kijunPct: Math.round(dist * 10000) / 100 };
+  const parts: ScoreParts = { cloud, tenkanKijun: tk, spanColour: colour, volume: dir * volPts, kijunDistance: distPts };
+  const score = cloud + tk + colour + parts.volume + distPts;
+  const values: ScoreValues = { price: q.ltp, tenkan, kijun, spanA: sa, spanB: sb, cloudTop: Math.max(lv.ca, lv.cb), cloudBottom: Math.min(lv.ca, lv.cb), rvol };
+  return { score, band: bandOf(score), cloud: cloudState, kijunPct: Math.round(dist * 10000) / 100, parts, values };
 }

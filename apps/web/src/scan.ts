@@ -21,7 +21,7 @@ const sorters: Record<Filters['sort'], (a: R, b: R) => number> = {
 export const isBestSetup = (r: SnapshotRow) => r.conf === 1 && r.score >= 6 && r.liq !== 'POOR' && r.kijunPct >= 0 && r.kijunPct <= 6;
 
 /** Filter, group by Ichimoku band (strongest first) and sort inside each group. */
-export function buildItems(rows: readonly SnapshotRow[], f: Filters, watchlist: readonly string[]): Item[] {
+export function buildItems(rows: readonly SnapshotRow[], f: Filters, watchlist: readonly string[], planStops?: ReadonlyMap<string, number>): Item[] {
   const q = f.search.trim().toLowerCase();
   const bands = new Set(f.bands.length ? f.bands : BULLISH);
   const watch = new Set(watchlist);
@@ -37,7 +37,7 @@ export function buildItems(rows: readonly SnapshotRow[], f: Filters, watchlist: 
   const sort = sorters[f.sort] ?? sorters.best;
   const out: Item[] = [];
   for (const band of BAND_ORDER) {
-    const g = kept.filter((r) => r.band === band).map((row) => ({ row, m: setupMetrics(row) })).sort(sort);
+    const g = kept.filter((r) => r.band === band).map((row) => ({ row, m: setupMetrics(row, { stopPct: planStops?.get(row.key) }) })).sort(sort);
     if (!g.length) continue;
     out.push({ type: 'header', band, count: g.length });
     for (const x of g) out.push({ type: 'row', ...x });

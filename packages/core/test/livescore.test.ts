@@ -28,7 +28,7 @@ describe('liveScore', () => {
       const q = { ltp: t.close, high: t.high, low: t.low, volume: t.volume };
       const full = liveState(done, { date: '2026-12-31', ltp: t.close, high: t.high, low: t.low, open: t.open, volume: t.volume })!;
       // Levels are rounded to paise; allow the same tiny slack the UI shows.
-      const fast = liveScore({ ...lv, ca: lv.ca, cb: lv.cb }, q);
+      const fast = liveScore({ ...lv, ca: lv.ca, cb: lv.cb }, q, q.volume / lv.v20);
       expect(fast.score, `seed ${seed}`).toBe(full.score);
     }
   });

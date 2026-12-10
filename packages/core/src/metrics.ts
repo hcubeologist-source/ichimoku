@@ -29,22 +29,54 @@ export interface SetupMetrics {
 
 const ATR_MULT = 1.75;
 
-/** % from `price` to the plan-style stop: max(Kijun - 0.3%, price - 1.75 ATR), so the tighter of the two. */
-export function riskPctOf(row: Pick<SnapshotRow, 'close' | 'kijunPct' | 'atrPct'>, price = row.close): number | null {
+export type StopMethod = 'kijun' | 'atr_1.75' | 'atr_floor' | 'trade_plan';
+
+export interface StopView {
+  /** Stop price measured from `price`. */
+  stop: number;
+  /** % from price to the stop. */
+  pct: number;
+  method: StopMethod;
+}
+
+/**
+ * The stop the risk figure is measured to: the trade plan's own stop % when a plan exists, else the tighter of
+ * Kijun - 0.3% and price - 1.75 ATR. Never closer than one ATR (and 1%): a stop inside a normal day's range is noise.
+ */
+export function stopOf(row: Pick<SnapshotRow, 'close' | 'kijunPct' | 'atrPct'>, price = row.close, planStopPct?: number | null): StopView | null {
   if (!(price > 0) || !(row.close > 0)) return null;
-  const kijun = row.close / (1 + row.kijunPct / 100);
-  const atr = (row.atrPct / 100) * row.close;
-  const cands = [kijun * 0.997, price - ATR_MULT * atr].filter((s) => Number.isFinite(s) && s > 0 && s < price);
-  const stop = cands.length ? Math.max(...cands) : price - ATR_MULT * atr;
-  const r = ((price - stop) / price) * 100;
-  return Number.isFinite(r) && r > 0 ? Math.round(Math.max(r, minRisk(row)) * 10) / 10 : null;
+  const floor = minRisk(row);
+  let pct: number;
+  let method: StopMethod;
+  if (planStopPct != null && planStopPct > 0) {
+    pct = planStopPct;
+    method = 'trade_plan';
+  } else {
+    const kijun = row.close / (1 + row.kijunPct / 100);
+    const atr = (row.atrPct / 100) * row.close;
+    const k = kijun * 0.997;
+    const a = price - ATR_MULT * atr;
+    const valid = [{ s: k, m: 'kijun' as const }, { s: a, m: 'atr_1.75' as const }].filter((x) => Number.isFinite(x.s) && x.s > 0 && x.s < price);
+    const best = valid.length ? valid.reduce((x, y) => (y.s > x.s ? y : x)) : { s: a, m: 'atr_1.75' as const };
+    pct = ((price - best.s) / price) * 100;
+    method = best.m;
+  }
+  if (!Number.isFinite(pct) || pct <= 0) return null;
+  if (pct < floor) [pct, method] = [floor, method === 'trade_plan' ? 'trade_plan' : 'atr_floor'];
+  pct = Math.round(pct * 10) / 10;
+  return { stop: Math.round(price * (1 - pct / 100) * 100) / 100, pct, method };
+}
+
+/** % from `price` to the stop (see `stopOf`). */
+export function riskPctOf(row: Pick<SnapshotRow, 'close' | 'kijunPct' | 'atrPct'>, price = row.close): number | null {
+  return stopOf(row, price)?.pct ?? null;
 }
 
 const minRisk = (row: Pick<SnapshotRow, 'atrPct'>) => Math.max(1, row.atrPct || 0);
 
 export function setupMetrics(row: SnapshotRow, opts: { price?: number | null; stopPct?: number | null } = {}): SetupMetrics {
   const e = row.exp;
-  const risk = opts.stopPct != null && opts.stopPct > 0 ? Math.round(Math.max(opts.stopPct, minRisk(row)) * 10) / 10 : riskPctOf(row, opts.price ?? row.close);
+  const risk = stopOf(row, opts.price ?? row.close, opts.stopPct)?.pct ?? null;
   const upside = e ? e.g : null;
   const rr = upside != null && risk ? Math.round((upside / risk) * 100) / 100 : null;
   return { upside, days: e ? Math.max(1, Math.round(e.d)) : null, risk, rr, win: e ? e.p : null, n: e?.n ?? 0 };

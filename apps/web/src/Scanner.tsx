@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
-import { addSessions, relevance, type Quote, type SetupMetrics, type SnapshotRow } from '@ichimoku/core';
+import { addSessions, displayScore, hasHalfPoint, priceView, relevance, setupMetrics, toBoardRow, type Quote, type SnapshotRow } from '@ichimoku/core';
 import { ApiError } from './api';
 import { Change, ErrorBlock, FreshnessBadge, Star } from './components';
 import { useLiveQuotes, useMarket, useSnapshot } from './data';
@@ -15,10 +15,19 @@ const LIQ_STYLE = { GOOD: 'text-bull', OKAY: 'text-warn', POOR: 'text-bear' } as
 const LIQ_ICON = { GOOD: '●', OKAY: '◐', POOR: '○' } as const;
 const sp = (n: number) => `${n >= 0 ? '+' : ''}${n.toFixed(1)}%`;
 
-/** Metrics are from the last close (the list is sorted on them); only price, today and the since-signal gain are live. */
-function RowView({ r, m, q, onWhy }: { r: SnapshotRow; m: SetupMetrics; q?: Quote; onWhy: (r: SnapshotRow) => void }) {
-  const price = q?.ltp ?? r.close;
-  const since = r.age > 0 ? (price / (r.close / (1 + r.moveSince / 100)) - 1) * 100 : null;
+/**
+ * One Scanner row. Price, day change, live score and the risk / reward / win figures come from the same core
+ * functions the MCP tools use (toBoardRow -> priceView, rvolOf, liveScore; setupMetrics -> stopOf), at the live
+ * price when there is one. The list itself is sorted on last-close metrics (every row has those).
+ */
+function RowView({ r, q, planStop, onWhy }: { r: SnapshotRow; q?: Quote; planStop?: number; onWhy: (r: SnapshotRow) => void }) {
+  const b = toBoardRow(r, q, undefined);
+  const pv = priceView(r, q);
+  const price = b.ltp;
+  const m = setupMetrics(r, { price, stopPct: planStop });
+  const since = b.sinceSignal;
+  const liveScore = b.now ? displayScore(b.now.score) : null;
+  const closeScore = displayScore(r.score);
   return (
     <div className="flex h-full items-center gap-1 border-b border-line pr-2">
       <Star row={r} price={q?.ltp} className="!size-11" />
@@ -31,13 +40,13 @@ function RowView({ r, m, q, onWhy }: { r: SnapshotRow; m: SetupMetrics; q?: Quot
         </span>
         <span className="text-right sm:text-left">
           <span className="block">{rupees(price)}</span>
-          <Change quote={q?.change != null ? q : undefined} row={r} className="block text-xs" />
+          <Change quote={q && pv.todayPct != null ? { change: pv.changeAbs, changePct: pv.todayPct } : undefined} row={r} className="block text-xs" />
         </span>
-        <span className="text-sm">
-          <span className="font-semibold">{r.score}</span>
+        <span className="text-sm" title={`Ichimoku score in whole points (moderate volume adds a half point, not shown). Last close: ${closeScore}${hasHalfPoint(r.score) ? ' (+½)' : ''}.${b.now ? ` Live (provisional): ${liveScore}${hasHalfPoint(b.now.score) ? ' (+½)' : ''}.` : ''}`}>
+          <span className="font-semibold">{liveScore ?? closeScore}</span>
           <span className="text-muted">/7</span>
           <span className="ml-1 text-xs">{r.conf === 1 ? '✔' : r.conf === -1 ? '✖' : '…'}</span>
-          <span className="block text-[11px] text-muted">{r.conf === 1 ? 'confirmed' : r.conf === -1 ? 'bearish' : 'not confirmed'}</span>
+          <span className="block text-[11px] text-muted">{liveScore != null ? <>live · close {closeScore}</> : r.conf === 1 ? 'confirmed' : r.conf === -1 ? 'bearish' : 'not confirmed'}</span>
         </span>
         <Expected r={r} className="text-sm" />
         <span className="text-sm">{m.risk != null ? <span className="text-bear">−{m.risk.toFixed(1)}%</span> : <span className="text-muted">—</span>}</span>
@@ -95,7 +104,8 @@ export function Scanner() {
   const market = useMarket();
   const { filters, setFilters, resetFilters, watchlist } = useUI();
   const [why, setWhy] = useState<SnapshotRow | null>(null);
-  const items = useMemo<Item[]>(() => (snap.data ? buildItems(snap.data.rows, filters, watchlist) : []), [snap.data, filters, watchlist]);
+  const planStops = useMemo(() => new Map((snap.data?.plans ?? []).map((p) => [p.key, p.stopPct])), [snap.data]);
+  const items = useMemo<Item[]>(() => (snap.data ? buildItems(snap.data.rows, filters, watchlist, planStops) : []), [snap.data, filters, watchlist, planStops]);
 
   const parentRef = useRef<HTMLDivElement>(null);
   const wide = typeof window !== 'undefined' && window.matchMedia('(min-width: 640px)').matches;
@@ -181,7 +191,7 @@ export function Scanner() {
                     {BAND_LABEL[it.band]} <span className="ml-2 text-muted">{it.count}</span>
                   </h3>
                 ) : (
-                  <RowView r={it.row} m={it.m} q={qmap.get(it.row.key)} onWhy={setWhy} />
+                  <RowView r={it.row} q={qmap.get(it.row.key)} planStop={planStops.get(it.row.key)} onWhy={setWhy} />
                 )}
               </div>
             );

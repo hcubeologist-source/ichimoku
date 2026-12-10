@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { allocate, bestSetupOrder, DEFAULT_ALLOC, effectiveVerdict, setupMetrics, type Quote, type SetupMetrics, type TradePlan } from '@ichimoku/core';
+import { allocate, bestSetupOrder, DEFAULT_ALLOC, displayScore, effectiveVerdict, hasHalfPoint, setupMetrics, type Quote, type SetupMetrics, type TradePlan } from '@ichimoku/core';
 import { ApiError } from './api';
 import { useAlerts } from './alerts';
 import { useBoard, type BoardRow } from './board';
@@ -42,26 +42,24 @@ function Pill({ v, d = 2, className = '' }: { v: number | null | undefined; d?: 
   );
 }
 
-/** Ichimoku score out of 7, number first, with a 7-segment bar that shows half points (6.5). */
-function Score({ score, close, live }: { score: number; close?: number; live?: boolean }) {
+/** Ichimoku score out of 7 in whole points (same `displayScore` as the Scanner and the MCP), with a 7-segment bar. */
+function Score({ score: points, close: closePoints, live }: { score: number; close?: number; live?: boolean }) {
+  const score = displayScore(points);
+  const close = closePoints != null ? displayScore(closePoints) : undefined;
   const moved = live && close != null && close !== score;
+  const half = hasHalfPoint(points) ? ' Moderate volume adds a half point (not shown).' : '';
   const tip = live
-    ? `Live Ichimoku score ${score} of 7 from the current price (provisional until the 15:30 close). Last close: ${close}.`
-    : `Ichimoku score ${score} of 7 at the last close (cloud, Tenkan/Kijun, span colour, volume, Kijun distance)`;
+    ? `Live Ichimoku score ${score} of 7 from the current price (provisional until the 15:30 close). Last close: ${close}.${half}`
+    : `Ichimoku score ${score} of 7 at the last close (cloud, Tenkan/Kijun, span colour, volume, Kijun distance).${half}`;
   return (
     <span className="relative inline-flex items-center gap-1.5" title={tip}>
       {live && <span className="absolute -left-1.5 top-0.5 size-1.5 animate-pulse rounded-full bg-bull" aria-label="live" />}
       {moved && <span className={cx('num absolute -bottom-3 left-0 text-[10px]', score > close! ? 'text-bull' : 'text-bear')}>{score > close! ? '▲' : '▼'} from {close}</span>}
-      <span className={cx('num w-7 text-right text-sm font-bold', score >= 6.5 ? 'text-bull' : score >= 6 ? 'text-fg' : 'text-muted')}>{score}</span>
+      <span className={cx('num w-7 text-right text-sm font-bold', score >= 7 ? 'text-bull' : score >= 6 ? 'text-fg' : 'text-muted')}>{score}</span>
       <span className="inline-flex gap-[2px]" aria-hidden>
-        {Array.from({ length: 7 }, (_, i) => {
-          const fill = Math.min(1, Math.max(0, score - i));
-          return (
-            <span key={i} className="relative h-3 w-1 overflow-hidden rounded-sm bg-line">
-              {fill > 0 && <span className={cx('absolute inset-x-0 bottom-0', score >= 6.5 ? 'bg-bull' : 'bg-bull/60')} style={{ height: `${fill * 100}%` }} />}
-            </span>
-          );
-        })}
+        {Array.from({ length: 7 }, (_, i) => (
+          <span key={i} className={cx('h-3 w-1 rounded-sm', i < score ? (score >= 7 ? 'bg-bull' : 'bg-bull/60') : 'bg-line')} />
+        ))}
       </span>
     </span>
   );
@@ -301,7 +299,7 @@ function Watchlist({ rows }: { rows: BoardRow[] }) {
               <Link to="/stock/$key" params={{ key: b.row.key }} className="grid grid-cols-[1fr_auto_auto] items-center gap-3 border-b border-line/60 px-4 py-2 last:border-0 hover:bg-surface2/60 sm:px-5">
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-semibold">{b.row.sym}</span>
-                  <span className="num block truncate text-xs text-muted">{rupees(b.ltp)}{b.row.band !== 'NEUTRAL' || b.score ? ` · ${b.score}/7${b.now ? ' live' : ''}` : ''}</span>
+                  <span className="num block truncate text-xs text-muted">{rupees(b.ltp)}{b.row.band !== 'NEUTRAL' || b.score ? ` · ${displayScore(b.score)}/7${b.now ? ' live' : ''}` : ''}</span>
                 </span>
                 <Pill v={b.dayPct} />
                 <span className="w-[4.5rem] text-right" title={b.watch?.price ? `${b.watch.backfilled ? 'Tracking from' : 'Added at'} ₹${b.watch.price.toFixed(2)} on ${new Date(b.watch.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : 'Waiting for a live price'}>

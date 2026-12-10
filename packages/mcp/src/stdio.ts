@@ -5,7 +5,7 @@
  *
  * stdout carries only protocol messages; logs go to stderr.
  */
-import type { Quote } from '@ichimoku/core';
+import type { Candle, EventCheck, NewsItem, Quote } from '@ichimoku/core';
 import { handleBody } from './protocol';
 import type { DataSource, Snapshot } from './tools';
 
@@ -27,10 +27,23 @@ const ds: DataSource = {
     snap = { at: Date.now(), data };
     return data;
   },
+  sourceName: `Upstox via ${BASE} public API (local MCP server)`,
   async quotes(keys) {
     if (!keys.length) return [];
-    const r = await getJson<{ quotes?: Quote[] }>(`/api/market/quotes?keys=${encodeURIComponent(keys.join(','))}`);
-    return r.quotes ?? [];
+    const r = await getJson<{ quotes?: Quote[]; stale?: boolean }>(`/api/market/quotes?keys=${encodeURIComponent(keys.join(','))}`);
+    return { quotes: r.quotes ?? [], stale: !!r.stale };
+  },
+  async candles(key, days) {
+    return (await getJson<{ candles?: Candle[] }>(`/api/market/candles/${encodeURIComponent(key)}?days=${days}`)).candles ?? [];
+  },
+  async events(key) {
+    return getJson<EventCheck>(`/api/market/events/${encodeURIComponent(key)}`);
+  },
+  async news(key) {
+    return (await getJson<{ news?: Record<string, NewsItem[]> }>(`/api/market/news?keys=${encodeURIComponent(key)}`)).news?.[key] ?? [];
+  },
+  async marketStatus() {
+    return (await getJson<{ status?: string }>('/api/market/status').catch(() => null))?.status ?? null;
   },
 };
 

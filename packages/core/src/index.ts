@@ -22,3 +22,5 @@ export * from './alerts';
 export * from './livescore';
 export * from './expectation';
 export * from './metrics';
+export * from './stockview';
+export * from './deep';

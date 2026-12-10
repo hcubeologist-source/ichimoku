@@ -1,6 +1,6 @@
 import { Suspense, lazy, useMemo } from 'react';
 import { Link, useParams } from '@tanstack/react-router';
-import { analyse, dropPartial, indicatorPanel, latestSignals, mergeNews, type CrossEvent, type ScoreParts } from '@ichimoku/core';
+import { analyse, displayScore, dropPartial, hasHalfPoint, indicatorPanel, latestSignals, mergeNews, type CrossEvent, type ScoreParts } from '@ichimoku/core';
 import { ApiError } from './api';
 import { Change, ErrorBlock, FreshnessBadge, Star } from './components';
 import { toBoardRow } from './board';
@@ -77,7 +77,7 @@ export function Stock() {
       {candles.data?.partialLast && <p className="text-xs text-muted">Today's in-progress bar is hidden: signals use completed closes only.</p>}
 
       <section aria-labelledby="sc" className="rounded-xl border border-line p-4">
-        <h3 id="sc" className="font-semibold">Ichimoku score: {last.score} / 7 · {BAND_LABEL[last.band]}</h3>
+        <h3 id="sc" className="font-semibold">Ichimoku score: {displayScore(last.score)} / 7{hasHalfPoint(last.score) ? ' (+½ volume)' : ''} · {BAND_LABEL[last.band]}</h3>
         <p className="text-sm text-muted">{a.confirmedBullish ? '✔ Confirmed bullish (two consecutive closes)' : a.confirmedBearish ? '✖ Confirmed bearish' : '… Not confirmed'}, as of {last.date}</p>
         <table className="mt-2 w-full text-sm">
           <tbody>

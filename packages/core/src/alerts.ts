@@ -1,5 +1,5 @@
-import { istDate } from './time';
 import { liveScore, type LiveScore } from './livescore';
+import { isNewSession, priceView, rvolOf } from './stockview';
 /**
  * Alert rules shared by the browser (in-tab alerts) and the scheduled push job (alerts with the browser closed).
  * Pure: every alert's id is its dedupe key, so the same crossing never fires twice, and the browser and a push
@@ -63,34 +63,23 @@ export interface BoardRow {
   score: number;
 }
 
-/**
- * Expected share of a normal day's volume already traded at `ts` (0.1-1). NSE volume is front-loaded (heavy first
- * hour), so a straight time fraction would overstate early-session volume multiples; t^0.7 is a simple fit.
- */
-export function sessionFraction(ts: number): number {
-  const ist = new Date(ts + 5.5 * 3_600_000);
-  const min = ist.getUTCHours() * 60 + ist.getUTCMinutes() - (9 * 60 + 15);
-  const t = Math.min(1, Math.max(0, min / 375));
-  return Math.min(1, Math.max(0.1, t ** 0.7));
-}
+export { sessionFraction } from './stockview';
 
 export function toBoardRow(row: SnapshotRow, quote: Quote | undefined, watch: WatchMeta | undefined): BoardRow {
-  const live = quote?.changePct != null;
-  const ltp = quote?.ltp ?? row.close;
-  const dayPct = live ? quote!.changePct : row.prevClose ? ((row.close - row.prevClose) / row.prevClose) * 100 : null;
+  // Same functions as the MCP: day change from the official previous close, one RVOL, live score from that RVOL.
+  const pv = priceView(row, quote);
+  const live = !!quote && pv.todayPct != null;
+  const ltp = pv.price;
+  const dayPct = pv.todayPct;
   const signalPrice = row.age > 0 && Number.isFinite(row.moveSince) ? row.close / (1 + row.moveSince / 100) : null;
   const sinceSignal = signalPrice ? (ltp / signalPrice - 1) * 100 : null;
-  const avgVol = row.close > 0 ? (row.turnoverCr * 1e7) / row.close : 0;
-  const projRvol = quote?.volume && avgVol > 0 ? quote.volume / (avgVol * sessionFraction(quote.ts)) : null;
+  const rv = rvolOf(row, quote);
+  const projRvol = rv.basis === 'today_projected' ? rv.rvol : null;
   const vf = projRvol == null ? 1 : Math.sqrt(Math.min(4, Math.max(0.5, projRvol)));
   const momentum = (dayPct ?? 0) * vf;
   const sinceAdded = watch?.price ? (ltp / watch.price - 1) * 100 : null;
   // Only a quote from a session AFTER the snapshot's last bar describes the unfinished bar the levels were built for.
-  // Volume so far is projected to a full day: comparing 20 minutes of trading with a whole day's average would take
-  // the volume point away from nearly every stock each morning (a 7 read as a 6 until the afternoon).
-  const now = row.lv && quote && row.date && istDate(quote.ts) > row.date
-    ? liveScore(row.lv, { ...quote, volume: quote.volume != null ? quote.volume / sessionFraction(quote.ts) : null })
-    : null;
+  const now = row.lv && isNewSession(row, quote) ? liveScore(row.lv, quote, rv.rvol) : null;
   return { row, quote, ltp, dayPct, live, signalPrice, sinceSignal, projRvol, momentum, watch, sinceAdded, now, score: now?.score ?? row.score };
 }
 

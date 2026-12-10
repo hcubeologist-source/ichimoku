@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import type { Context } from 'hono';
-import { HttpError, Priority, RateLimitedError, RequestQueue, TimeoutError, isPartialDaily, istDate, mergeTick, type Quote } from '@ichimoku/core';
+import { HttpError, Priority, RateLimitedError, RequestQueue, TimeoutError, eventKindOf, isPartialDaily, istDate, mergeTick, parseUpstoxDate, type EventCheck, type Quote, type StockEvent } from '@ichimoku/core';
 import { TokenInvalidError, UpstoxClient } from '@ichimoku/upstox';
 import { resolveToken } from './auth';
 import type { AppEnv } from './env';
@@ -206,6 +206,33 @@ market.get('/candles/:key', async (c) => {
       const last = candles.at(-1);
       return { key, candles, partialLast: !!last && isPartialDaily(last.date, now), asof: now };
     }, undefined, 24 * 3600));
+    if (!r) return noCreds(c);
+    return c.json(r.value);
+  } catch (e) {
+    return errorResponse(c, e);
+  }
+});
+
+/**
+ * Corporate actions (dividend / split / bonus ex-dates) for one equity, from Upstox fundamentals. Edge-cached 6 h.
+ * Same parsing as the pipeline. Upstox lists no results / board-meeting dates, so `coversResults` stays false.
+ */
+market.get('/events/:key', async (c) => {
+  const key = decodeURIComponent(c.req.param('key'));
+  const isin = key.split('|')[1] ?? '';
+  if (!KEY_RE.test(key) || !/^IN[A-Z0-9]{10}$/.test(isin)) return c.json({ error: 'bad_key' }, 400);
+  const now = Date.now();
+  try {
+    const r = await withApi(c, (api) => cached(c, 6 * 3600, async (): Promise<EventCheck> => {
+      const acts = (await api.corporateActions(isin, { priority: Priority.SELECTED, maxWaitMs: MAX_WAIT_MS })) ?? [];
+      const events: StockEvent[] = [];
+      for (const a of acts) {
+        const raw = a.expiry_date ?? '';
+        const date = parseUpstoxDate(raw) ?? (/^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : null);
+        if (date) events.push({ kind: eventKindOf(a.name), date, text: `${a.name}${a.ratio ? ` ${a.ratio}` : ''}${a.amount ? ` Rs ${a.amount}` : ''}` });
+      }
+      return { ok: true, checkedAt: now, events, coversResults: false };
+    }));
     if (!r) return noCreds(c);
     return c.json(r.value);
   } catch (e) {

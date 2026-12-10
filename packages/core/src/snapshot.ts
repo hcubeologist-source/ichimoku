@@ -4,6 +4,7 @@ import type { Instrument } from './instruments';
 import { liveLevels, type LiveLevels } from './livescore';
 import type { Expectation } from './expectation';
 import type { Candle } from './types';
+import { displayScore, hasHalfPoint } from './stockview';
 
 export type Liquidity = 'GOOD' | 'OKAY' | 'POOR';
 
@@ -67,7 +68,7 @@ export function relevance(r: Pick<SnapshotRow, 'score' | 'conf' | 'kijunPct' | '
   if (r.score < 2) return { total: 0, parts: [{ label: 'Not bullish', points: 0, why: 'Score below 2: not a long candidate.' }] };
   const parts: RankPart[] = [];
   const add = (label: string, points: number, why: string) => parts.push({ label, points, why });
-  add('Ichimoku score', Math.round((r.score / 7) * 30), `Score ${r.score} of 7.`);
+  add('Ichimoku score', Math.round((r.score / 7) * 30), `Score ${displayScore(r.score)} of 7${hasHalfPoint(r.score) ? ' (+½ for moderate volume)' : ''}.`);
   add('Confirmation', r.conf === 1 ? 20 : 0, r.conf === 1 ? 'Conditions held on two consecutive closes.' : 'Not yet confirmed on two closes.');
   const k = r.kijunPct;
   add('Kijun risk', k < 0 ? 0 : k <= 2 ? 15 : k <= 4 ? 10 : k <= 6 ? 5 : 0, k < 0 ? 'Below Kijun.' : `${k.toFixed(1)}% above Kijun: ${k <= 2 ? 'tight stop possible' : k <= 6 ? 'moderate stop distance' : 'extended'}.`);
