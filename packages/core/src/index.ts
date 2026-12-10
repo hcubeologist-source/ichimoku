@@ -21,3 +21,4 @@ export * from './newsimpact';
 export * from './alerts';
 export * from './livescore';
 export * from './expectation';
+export * from './metrics';

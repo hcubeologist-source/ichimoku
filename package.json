@@ -11,6 +11,8 @@
     "dev:web": "npm run dev -w apps/web",
     "dev:worker": "npm run dev -w apps/worker",
     "build": "npm run build -w apps/web && node tools/build-pages-worker.mjs",
+    "build:mcp": "node tools/build-mcp.mjs",
+    "mcp": "node packages/mcp/dist/ichimoku-mcp.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "eslint .",
     "test": "npm run test --workspaces --if-present",

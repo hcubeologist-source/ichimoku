@@ -1,22 +1,26 @@
-import type { SnapshotRow } from '@ichimoku/core';
+import { bestSetupOrder, setupMetrics, type SetupMetrics, type SnapshotRow } from '@ichimoku/core';
 import { BAND_ORDER } from './format';
 import type { Filters } from './store';
 
-export type Item = { type: 'header'; band: string; count: number } | { type: 'row'; row: SnapshotRow };
+export type Item = { type: 'header'; band: string; count: number } | { type: 'row'; row: SnapshotRow; m: SetupMetrics };
 
 const BULLISH = ['STRONG_BULLISH', 'BULLISH_WATCHLIST', 'BUILDING_BULLISH'];
 
-const sorters: Record<Filters['sort'], (a: SnapshotRow, b: SnapshotRow) => number> = {
-  rank: (a, b) => b.rank - a.rank || b.score - a.score || b.turnoverCr - a.turnoverCr,
-  score: (a, b) => b.score - a.score || b.rank - a.rank,
-  kijun: (a, b) => (a.kijunPct < 0 ? 99 : a.kijunPct) - (b.kijunPct < 0 ? 99 : b.kijunPct),
-  rvol: (a, b) => b.rvol - a.rvol,
-  turnover: (a, b) => b.turnoverCr - a.turnoverCr,
-  since: (a, b) => (b.age ? b.moveSince : -999) - (a.age ? a.moveSince : -999),
-  expected: (a, b) => (b.exp?.g ?? -999) - (a.exp?.g ?? -999) || b.rank - a.rank,
+type R = { row: SnapshotRow; m: SetupMetrics };
+const sorters: Record<Filters['sort'], (a: R, b: R) => number> = {
+  best: (a, b) => bestSetupOrder({ score: a.row.score, m: a.m, rank: a.row.rank }, { score: b.row.score, m: b.m, rank: b.row.rank }),
+  score: (a, b) => b.row.score - a.row.score || b.row.rank - a.row.rank,
+  upside: (a, b) => (b.m.upside ?? -999) - (a.m.upside ?? -999) || b.row.rank - a.row.rank,
+  rr: (a, b) => (b.m.rr ?? -999) - (a.m.rr ?? -999) || b.row.rank - a.row.rank,
+  win: (a, b) => (b.m.win ?? -1) - (a.m.win ?? -1) || b.row.rank - a.row.rank,
+  since: (a, b) => (b.row.age ? b.row.moveSince : -999) - (a.row.age ? a.row.moveSince : -999),
+  turnover: (a, b) => b.row.turnoverCr - a.row.turnoverCr,
 };
 
-/** Filter, group by Ichimoku band (strongest first) and sort by relevance inside each group. */
+/** Tradable now: confirmed on two closes, score 6+, liquidity not poor, not chasing (at most 6% above Kijun). */
+export const isBestSetup = (r: SnapshotRow) => r.conf === 1 && r.score >= 6 && r.liq !== 'POOR' && r.kijunPct >= 0 && r.kijunPct <= 6;
+
+/** Filter, group by Ichimoku band (strongest first) and sort inside each group. */
 export function buildItems(rows: readonly SnapshotRow[], f: Filters, watchlist: readonly string[]): Item[] {
   const q = f.search.trim().toLowerCase();
   const bands = new Set(f.bands.length ? f.bands : BULLISH);
@@ -25,19 +29,18 @@ export function buildItems(rows: readonly SnapshotRow[], f: Filters, watchlist: 
     (r) =>
       (f.watchlistOnly ? watch.has(r.key) : bands.has(r.band)) &&
       (f.exchange === 'ALL' || r.ex === f.exchange) &&
-      (f.liq.length === 0 || f.liq.includes(r.liq)) &&
-      (!f.confirmedOnly || r.conf === 1) &&
+      (!f.best || f.watchlistOnly || !!q || isBestSetup(r)) &&
       (!f.fresh || (r.age > 0 && r.age <= 5)) &&
-      (!f.volSurge || r.rvol > 1.5) &&
       (!f.nearKijun || (r.kijunPct >= 0 && r.kijunPct <= 2)) &&
       (!q || r.sym.toLowerCase().includes(q) || r.name.toLowerCase().includes(q)),
   );
+  const sort = sorters[f.sort] ?? sorters.best;
   const out: Item[] = [];
   for (const band of BAND_ORDER) {
-    const g = kept.filter((r) => r.band === band).sort(sorters[f.sort]);
+    const g = kept.filter((r) => r.band === band).map((row) => ({ row, m: setupMetrics(row) })).sort(sort);
     if (!g.length) continue;
     out.push({ type: 'header', band, count: g.length });
-    for (const row of g) out.push({ type: 'row', row });
+    for (const x of g) out.push({ type: 'row', ...x });
   }
   return out;
 }

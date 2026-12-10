@@ -86,7 +86,11 @@ export function toBoardRow(row: SnapshotRow, quote: Quote | undefined, watch: Wa
   const momentum = (dayPct ?? 0) * vf;
   const sinceAdded = watch?.price ? (ltp / watch.price - 1) * 100 : null;
   // Only a quote from a session AFTER the snapshot's last bar describes the unfinished bar the levels were built for.
-  const now = row.lv && quote && row.date && istDate(quote.ts) > row.date ? liveScore(row.lv, quote) : null;
+  // Volume so far is projected to a full day: comparing 20 minutes of trading with a whole day's average would take
+  // the volume point away from nearly every stock each morning (a 7 read as a 6 until the afternoon).
+  const now = row.lv && quote && row.date && istDate(quote.ts) > row.date
+    ? liveScore(row.lv, { ...quote, volume: quote.volume != null ? quote.volume / sessionFraction(quote.ts) : null })
+    : null;
   return { row, quote, ltp, dayPct, live, signalPrice, sinceSignal, projRvol, momentum, watch, sinceAdded, now, score: now?.score ?? row.score };
 }
 

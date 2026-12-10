@@ -1,26 +1,24 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { DEFAULT_ALERTS, type AlertPrefs, type Liquidity, type WatchMeta } from '@ichimoku/core';
+import { DEFAULT_ALERTS, type AlertPrefs, type WatchMeta } from '@ichimoku/core';
 
 export { DEFAULT_ALERTS, type AlertPrefs, type WatchMeta };
 
 export interface Filters {
   search: string;
   bands: string[]; // empty = bullish bands only
-  liq: Liquidity[]; // empty = any
   exchange: 'ALL' | 'NSE' | 'BSE';
-  confirmedOnly: boolean;
+  /** Tradable now: confirmed on two closes, score 6+, liquidity not poor, not more than 6% above Kijun. */
+  best: boolean;
   watchlistOnly: boolean;
   /** Setup alignment started within the last 5 sessions. */
   fresh: boolean;
-  /** Relative volume above 1.5x. */
-  volSurge: boolean;
   /** 0-2% above Kijun: tight stop possible. */
   nearKijun: boolean;
-  sort: 'rank' | 'score' | 'kijun' | 'rvol' | 'turnover' | 'since' | 'expected';
+  sort: 'best' | 'score' | 'upside' | 'rr' | 'win' | 'since' | 'turnover';
 }
 
-export const DEFAULT_FILTERS: Filters = { search: '', bands: [], liq: [], exchange: 'ALL', confirmedOnly: false, watchlistOnly: false, fresh: false, volSurge: false, nearKijun: false, sort: 'rank' };
+export const DEFAULT_FILTERS: Filters = { search: '', bands: [], exchange: 'ALL', best: true, watchlistOnly: false, fresh: false, nearKijun: false, sort: 'best' };
 
 export interface Settings {
   capital: number;
@@ -53,6 +51,14 @@ interface UI {
   toggleWatch: (key: string, meta?: { price?: number | null; band?: string; sym?: string; name?: string }) => void;
   setFilters: (f: Partial<Filters>) => void;
   resetFilters: () => void;
+}
+
+/** Saved filters from older versions may carry keys or sort values that no longer exist: keep only known ones. */
+function cleanFilters(f: Partial<Filters> | undefined): Filters {
+  const out = { ...DEFAULT_FILTERS };
+  for (const k of Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]) if (f && f[k] !== undefined && typeof f[k] === typeof DEFAULT_FILTERS[k]) (out as Record<string, unknown>)[k] = f[k];
+  if (!['best', 'score', 'upside', 'rr', 'win', 'since', 'turnover'].includes(out.sort)) out.sort = 'best';
+  return out;
 }
 
 export function newSyncId(): string {
@@ -101,7 +107,7 @@ export const useUI = create<UI>()(
           ...c,
           ...x,
           settings: { ...DEFAULT_SETTINGS, ...(x.settings ?? {}) },
-          filters: { ...DEFAULT_FILTERS, ...(x.filters ?? {}) },
+          filters: cleanFilters(x.filters),
           alertPrefs: { ...DEFAULT_ALERTS, ...(x.alertPrefs ?? {}) },
           watchMeta: x.watchMeta ?? {},
           syncId: x.syncId || newSyncId(),

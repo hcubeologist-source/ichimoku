@@ -1,28 +1,33 @@
 import { useMemo, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
-import { addSessions, relevance, type Quote, type SnapshotRow } from '@ichimoku/core';
+import { addSessions, relevance, type Quote, type SetupMetrics, type SnapshotRow } from '@ichimoku/core';
 import { ApiError } from './api';
 import { Change, ErrorBlock, FreshnessBadge, Star } from './components';
-import { toBoardRow } from './board';
 import { useLiveQuotes, useMarket, useSnapshot } from './data';
 import { BAND_LABEL, ago, rupees } from './format';
 import { buildItems, type Item } from './scan';
 import { useUI } from './store';
 
-const SORTS = { rank: 'Relevance', score: 'Ichimoku score', since: 'Gain since signal', expected: 'Expected gain', kijun: 'Closest to Kijun', rvol: 'Relative volume', turnover: 'Turnover' } as const;
+const SORTS = { best: 'Best setups', rr: 'Reward : risk', upside: 'Upside', win: 'Win chance', score: 'Ichimoku score', since: 'Gain since signal', turnover: 'Most traded' } as const;
+const GRID = 'sm:grid-cols-[1.5fr_1fr_0.9fr_0.9fr_0.6fr_0.6fr_0.5fr]';
 const LIQ_STYLE = { GOOD: 'text-bull', OKAY: 'text-warn', POOR: 'text-bear' } as const;
 const LIQ_ICON = { GOOD: '●', OKAY: '◐', POOR: '○' } as const;
+const sp = (n: number) => `${n >= 0 ? '+' : ''}${n.toFixed(1)}%`;
 
-function RowView({ r, q, onWhy }: { r: SnapshotRow; q?: Quote; onWhy: (r: SnapshotRow) => void }) {
+/** Metrics are from the last close (the list is sorted on them); only price, today and the since-signal gain are live. */
+function RowView({ r, m, q, onWhy }: { r: SnapshotRow; m: SetupMetrics; q?: Quote; onWhy: (r: SnapshotRow) => void }) {
   const price = q?.ltp ?? r.close;
+  const since = r.age > 0 ? (price / (r.close / (1 + r.moveSince / 100)) - 1) * 100 : null;
   return (
     <div className="flex h-full items-center gap-1 border-b border-line pr-2">
       <Star row={r} price={q?.ltp} className="!size-11" />
-      <Link to="/stock/$key" params={{ key: r.key }} className="grid min-w-0 flex-1 grid-cols-2 items-center gap-x-3 gap-y-0.5 sm:grid-cols-[1.4fr_1fr_0.6fr_0.8fr_0.7fr_0.8fr_0.8fr_0.9fr]">
-        <span className="min-w-0">
-          <span className="block truncate font-semibold">{r.sym}</span>
-          <span className="block truncate text-xs text-muted">{r.name}</span>
+      <Link to="/stock/$key" params={{ key: r.key }} className={`grid min-w-0 flex-1 grid-cols-2 items-center gap-x-3 gap-y-0.5 ${GRID}`}>
+        <span className="min-w-0" title={`${r.name} · liquidity ${r.liq.toLowerCase()}, ₹${r.turnoverCr} Cr/day`}>
+          <span className="flex items-center gap-1 truncate font-semibold">{r.sym}<span className={`text-[10px] ${LIQ_STYLE[r.liq]}`} aria-label={`${r.liq.toLowerCase()} liquidity`}>{LIQ_ICON[r.liq]}</span></span>
+          <span className="block truncate text-xs text-muted">
+            {since != null ? <>signal {r.age}d ago · <span className={since >= 0 ? 'text-bull' : 'text-bear'}>{sp(since)}</span></> : r.name}
+          </span>
         </span>
         <span className="text-right sm:text-left">
           <span className="block">{rupees(price)}</span>
@@ -31,13 +36,13 @@ function RowView({ r, q, onWhy }: { r: SnapshotRow; q?: Quote; onWhy: (r: Snapsh
         <span className="text-sm">
           <span className="font-semibold">{r.score}</span>
           <span className="text-muted">/7</span>
-          <span className="ml-1 text-xs">{r.conf === 1 ? '✔ Confirmed' : r.conf === -1 ? '✖ Bearish' : '… Pending'}</span>
+          <span className="ml-1 text-xs">{r.conf === 1 ? '✔' : r.conf === -1 ? '✖' : '…'}</span>
+          <span className="block text-[11px] text-muted">{r.conf === 1 ? 'confirmed' : r.conf === -1 ? 'bearish' : 'not confirmed'}</span>
         </span>
-        <span className="hidden text-sm sm:block">{r.kijunPct >= 0 ? '+' : ''}{r.kijunPct}% Kijun</span>
-        <span className="hidden text-sm sm:block">RVOL {r.rvol.toFixed(2)}×</span>
-        <span className={`hidden text-sm sm:block ${LIQ_STYLE[r.liq]}`}>{LIQ_ICON[r.liq]} {r.liq.toLowerCase()} · ₹{r.turnoverCr}Cr</span>
-        <SinceSignal r={r} q={q} className="hidden text-sm sm:block" />
-        <Expected r={r} className="hidden text-sm sm:block" />
+        <Expected r={r} className="text-sm" />
+        <span className="text-sm">{m.risk != null ? <span className="text-bear">−{m.risk.toFixed(1)}%</span> : <span className="text-muted">—</span>}</span>
+        <span className={`text-sm ${m.rr == null ? 'text-muted' : m.rr >= 2 ? 'font-semibold text-bull' : m.rr >= 1.2 ? '' : 'text-muted'}`}>{m.rr != null ? `${m.rr.toFixed(1)}×` : '—'}</span>
+        <span className={`text-sm ${m.win == null ? 'text-muted' : m.win >= 0.4 ? 'font-semibold text-bull' : m.win >= 0.3 ? '' : 'text-muted'}`}>{m.win != null ? `${Math.round(m.win * 100)}%` : '—'}</span>
       </Link>
       <button onClick={() => onWhy(r)} aria-label={`Why ${r.sym} ranks ${r.rank}`} className="min-h-11 min-w-11 rounded-xl border border-line px-2 text-xs">
         #{r.rank}
@@ -57,20 +62,8 @@ export function Expected({ r, className = '' }: { r: SnapshotRow; className?: st
   const label = new Date(by + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
   return (
     <span className={className} title={`After ${e.n} past signals on this stock (blended with all stocks): best gain averaged ${e.g >= 0 ? '+' : ''}${e.g}% and typically came by session ${Math.round(e.d)}. Reached +5% before the stop ${(e.p * 100).toFixed(0)}% of the time. An average of best highs, not a promise.`}>
-      <span className="num font-semibold text-bull">{e.g >= 0 ? '+' : ''}{e.g.toFixed(1)}%</span>
-      <span className="ml-1 text-xs text-muted">by {label}</span>
-    </span>
-  );
-}
-
-/** Gain since the current setup started, live. Replaces the bare "N days old". */
-export function SinceSignal({ r, q, className = '' }: { r: SnapshotRow; q?: Quote; className?: string }) {
-  const b = toBoardRow(r, q, undefined);
-  if (b.sinceSignal == null) return <span className={`${className} text-muted`}>—</span>;
-  return (
-    <span className={className} title={`Setup started ${r.age} session${r.age === 1 ? '' : 's'} ago near ₹${b.signalPrice!.toFixed(2)}`}>
-      <span className={`num font-semibold ${b.sinceSignal >= 0 ? 'text-bull' : 'text-bear'}`}>{b.sinceSignal >= 0 ? '+' : ''}{b.sinceSignal.toFixed(1)}%</span>
-      <span className="ml-1 text-xs text-muted">in {r.age}d</span>
+      <span className="num block font-semibold text-bull">{e.g >= 0 ? '+' : ''}{e.g.toFixed(1)}%</span>
+      <span className="block text-[11px] text-muted">by {label}</span>
     </span>
   );
 }
@@ -134,12 +127,14 @@ export function Scanner() {
         {age > 36 * 3600_000 && <span className="rounded-xl border border-warn px-2 py-0.5 text-xs text-warn">⚠ snapshot is {ago(d.asof)}: pipeline may have failed</span>}
       </div>
       {d.evidence?.accuracy && (
-        <p className="mb-3 text-xs text-muted" title="Each stock's older 70% of signals built the expectation; its newer 30% graded it. Nothing graded was used to make the number.">
-          Expected gain, tested on {d.evidence.accuracy.n.toLocaleString('en-IN')} later signals it had not seen: reached in{' '}
-          <span className="text-fg">{Math.round(d.evidence.accuracy.reachedGain * 100)}%</span>, by the date in{' '}
-          <span className="text-fg">{Math.round(d.evidence.accuracy.reachedByDate * 100)}%</span>, typical miss ±{d.evidence.accuracy.medianErrorPts} pts.
-          Highest-expectation third ran {d.evidence.accuracy.topThirdGain}% vs {d.evidence.accuracy.bottomThirdGain}% for the lowest.
-        </p>
+        <details className="mb-3 text-xs text-muted">
+          <summary className="cursor-pointer">How to read: <b className="text-fg">Upside</b> = typical best gain after this stock's past signals · <b className="text-fg">Risk</b> = distance to the stop · <b className="text-fg">Reward</b> = upside ÷ risk · <b className="text-fg">Win</b> = how often it reached +5% before the stop. <span className="underline">How accurate?</span></summary>
+          <p className="mt-1" title="Each stock's older 70% of signals built the expectation; its newer 30% graded it. Nothing graded was used to make the number.">
+            Tested on {d.evidence.accuracy.n.toLocaleString('en-IN')} later signals it had not seen: the upside was reached {Math.round(d.evidence.accuracy.reachedGain * 100)}% of the time
+            ({Math.round(d.evidence.accuracy.reachedByDate * 100)}% by the date), typical miss ±{d.evidence.accuracy.medianErrorPts} pts. The highest-upside third really did run further
+            ({d.evidence.accuracy.topThirdGain}% vs {d.evidence.accuracy.bottomThirdGain}%), so the ranking carries information, but single numbers are rough. History, not a promise.
+          </p>
+        </details>
       )}
       {!d.complete && (
         <div role="status" className="mb-3 rounded-xl border border-warn/60 p-2 text-sm">
@@ -154,23 +149,25 @@ export function Scanner() {
         <select aria-label="Exchange" value={filters.exchange} onChange={(e) => setFilters({ exchange: e.target.value as 'ALL' | 'NSE' | 'BSE' })} className="min-h-11 rounded-xl border border-line bg-surface2 px-2">
           <option value="ALL">NSE + BSE</option><option value="NSE">NSE</option><option value="BSE">BSE</option>
         </select>
-        <Toggle on={filters.confirmedOnly} onClick={() => setFilters({ confirmedOnly: !filters.confirmedOnly })}>Confirmed only</Toggle>
-        <Toggle on={filters.liq.length === 2} onClick={() => setFilters({ liq: filters.liq.length === 2 ? [] : ['GOOD', 'OKAY'] })}>Hide poor liquidity</Toggle>
-        <Toggle on={filters.fresh} onClick={() => setFilters({ fresh: !filters.fresh })}>Fresh ≤5d</Toggle>
-        <Toggle on={filters.volSurge} onClick={() => setFilters({ volSurge: !filters.volSurge })}>Volume surge</Toggle>
-        <Toggle on={filters.nearKijun} onClick={() => setFilters({ nearKijun: !filters.nearKijun })}>Near Kijun</Toggle>
+        <Toggle on={filters.best} onClick={() => setFilters({ best: !filters.best })} title="Confirmed on two closes, score 6+, liquidity not poor, not more than 6% above Kijun">Best setups</Toggle>
+        <Toggle on={filters.fresh} onClick={() => setFilters({ fresh: !filters.fresh })} title="Setup started in the last 5 sessions">Fresh ≤5d</Toggle>
+        <Toggle on={filters.nearKijun} onClick={() => setFilters({ nearKijun: !filters.nearKijun })} title="0-2% above Kijun: the stop can be tight">Pullback</Toggle>
         <Toggle on={filters.watchlistOnly} onClick={() => setFilters({ watchlistOnly: !filters.watchlistOnly })}>★ Watchlist</Toggle>
         <button onClick={resetFilters} className="min-h-11 px-2 text-sm text-muted underline">Reset</button>
       </div>
       {live.isError && <p className="mb-2 text-xs text-warn">⚠ Live prices unavailable ({live.error instanceof ApiError ? live.error.code : 'error'}): showing the last close, not live.</p>}
       {items.length === 0 ? (
-        <p className="rounded-xl border border-line p-4 text-muted">No stocks match these filters. Showing only bullish bands by default.</p>
+        <p className="rounded-xl border border-line p-4 text-muted">No stocks match these filters.{filters.best && ' "Best setups" keeps only confirmed, liquid, not-extended stocks scoring 6+: turn it off to see every bullish stock.'}</p>
       ) : (
         <>
         <div className="label sticky top-0 z-10 hidden items-center gap-1 border-b border-line bg-bg/95 py-2 pr-2 backdrop-blur sm:flex">
           <span className="w-11 shrink-0" />
-          <span className="grid flex-1 grid-cols-[1.4fr_1fr_0.6fr_0.8fr_0.7fr_0.8fr_0.8fr_0.9fr] gap-x-3">
-            <span>Stock</span><span>Price · today</span><span>Score</span><span>Kijun</span><span>Volume</span><span>Liquidity</span><span title="Gain since the current setup started">Since signal</span><span title="Expected best gain from this stock's past signals, and the date it typically came by (counting from the signal's next session)">Expected · by</span>
+          <span className="grid flex-1 grid-cols-[1.5fr_1fr_0.9fr_0.9fr_0.6fr_0.6fr_0.5fr] gap-x-3">
+            <span>Stock</span><span>Price · today</span><span title="Ichimoku score out of 7 at the last close: trend quality">Score</span>
+            <span title="How far this stock typically ran after its own past signals (blended with all stocks), and the date it typically came by">Upside · by</span>
+            <span title="Distance to the stop at the last close: just under Kijun or 1.75 ATR, whichever is tighter, never less than one normal day's range (ATR)">Risk</span>
+            <span title="Upside divided by risk. 2× = typical gain is twice the loss at the stop.">Reward</span>
+            <span title="Share of this stock's past signals that reached +5% before the stop">Win</span>
           </span>
           <span className="min-w-11 text-center">Rank</span>
         </div>
@@ -184,7 +181,7 @@ export function Scanner() {
                     {BAND_LABEL[it.band]} <span className="ml-2 text-muted">{it.count}</span>
                   </h3>
                 ) : (
-                  <RowView r={it.row} q={qmap.get(it.row.key)} onWhy={setWhy} />
+                  <RowView r={it.row} m={it.m} q={qmap.get(it.row.key)} onWhy={setWhy} />
                 )}
               </div>
             );
@@ -197,8 +194,8 @@ export function Scanner() {
   );
 }
 
-const Toggle = ({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) => (
-  <button aria-pressed={on} onClick={onClick} className={`min-h-11 rounded-xl border px-3 text-sm ${on ? 'border-fg bg-fg text-bg' : 'border-line'}`}>
+const Toggle = ({ on, onClick, children, title }: { on: boolean; onClick: () => void; children: React.ReactNode; title?: string }) => (
+  <button aria-pressed={on} onClick={onClick} title={title} className={`min-h-11 rounded-xl border px-3 text-sm ${on ? 'border-fg bg-fg text-bg' : 'border-line'}`}>
     {on ? '✓ ' : ''}{children}
   </button>
 );

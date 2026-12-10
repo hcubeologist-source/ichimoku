@@ -1,0 +1,22 @@
+{
+  "name": "@ichimoku/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": { ".": "./src/index.ts" },
+  "bin": { "ichimoku-mcp": "dist/ichimoku-mcp.mjs" },
+  "scripts": {
+    "build": "node ../../tools/build-mcp.mjs",
+    "start": "tsx src/stdio.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ichimoku/core": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11"
+  }
+}

@@ -245,3 +245,19 @@ describe('push subscriptions', () => {
     expect((await req('/api/internal/push/subscribers', { headers: { authorization: 'Bearer nope' } }, e)).status).toBe(401);
   });
 });
+
+describe('mcp endpoint', () => {
+  const rpc = (body: unknown) => req('/api/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify(body) });
+  it('initializes, lists tools, answers notifications with 202 and reports missing data as a tool error', async () => {
+    const init = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
+    expect(init.status).toBe(200);
+    expect(init.headers.get('access-control-allow-origin')).toBe('*');
+    expect(((await init.json()) as { result: { serverInfo: { name: string } } }).result.serverInfo.name).toBe('ichimoku-scanner');
+    expect((await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' })).status).toBe(202);
+    const list = (await (await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).json()) as { result: { tools: unknown[] } };
+    expect(list.result.tools.length).toBeGreaterThan(4);
+    const call = (await (await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'market_overview', arguments: {} } })).json()) as { result: { isError: boolean } };
+    expect(call.result.isError).toBe(true); // no D1 bound in tests
+    expect((await req('/api/mcp')).status).toBe(405);
+  });
+});

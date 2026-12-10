@@ -1,0 +1,94 @@
+/**
+ * Minimal Model Context Protocol server (JSON-RPC 2.0), transport-agnostic and dependency-free so it runs both in the
+ * Cloudflare Worker (Streamable HTTP, stateless) and in Node over stdio. Implements: initialize, ping, tools/list,
+ * tools/call, prompts/list, prompts/get, resources/list (empty). Everything is read-only.
+ */
+import { PROMPTS, TOOLS, type DataSource } from './tools';
+
+export const SERVER_INFO = { name: 'ichimoku-scanner', title: 'Ichimoku Scanner (NSE/BSE swing setups)', version: '1.0.0' };
+const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
+
+const INSTRUCTIONS =
+  'Read-only data from an Ichimoku swing-trading scanner for Indian equities (NSE/BSE): market regime, ranked bullish setups with upside, risk, reward:risk and win chance from each stock\'s past signals, trade plans with gates, and news. ' +
+  'Start with market_overview, then find_setups, then analyze_stock for a shortlist. Quote the numbers the tools return; never invent prices. Historical averages are not promises; the user makes every decision.';
+
+export interface RpcRequest {
+  jsonrpc: '2.0';
+  id?: string | number | null;
+  method: string;
+  params?: Record<string, unknown>;
+}
+export interface RpcResponse {
+  jsonrpc: '2.0';
+  id: string | number | null;
+  result?: unknown;
+  error?: { code: number; message: string; data?: unknown };
+}
+
+const ok = (id: RpcRequest['id'], result: unknown): RpcResponse => ({ jsonrpc: '2.0', id: id ?? null, result });
+const fail = (id: RpcRequest['id'], code: number, message: string): RpcResponse => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
+
+/** Handle one message. Returns null for notifications (no id), which get no response. */
+export async function handleRpc(msg: unknown, ds: DataSource): Promise<RpcResponse | null> {
+  const m = msg as RpcRequest;
+  if (!m || typeof m !== 'object' || m.jsonrpc !== '2.0' || typeof m.method !== 'string') return fail(null, -32600, 'Invalid Request');
+  const isNotification = m.id === undefined;
+  if (isNotification) return null; // notifications/initialized, notifications/cancelled, ...
+  const p = m.params ?? {};
+  try {
+    switch (m.method) {
+      case 'initialize': {
+        const asked = typeof p.protocolVersion === 'string' ? p.protocolVersion : VERSIONS[0]!;
+        return ok(m.id, {
+          protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0],
+          capabilities: { tools: { listChanged: false }, prompts: { listChanged: false }, resources: {} },
+          serverInfo: SERVER_INFO,
+          instructions: INSTRUCTIONS,
+        });
+      }
+      case 'ping':
+        return ok(m.id, {});
+      case 'tools/list':
+        return ok(m.id, {
+          tools: TOOLS.map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, annotations: { readOnlyHint: true, openWorldHint: false } })),
+        });
+      case 'tools/call': {
+        const t = TOOLS.find((x) => x.name === p.name);
+        if (!t) return fail(m.id, -32602, `Unknown tool: ${String(p.name)}`);
+        try {
+          const out = await t.run(ds, (p.arguments as Record<string, unknown>) ?? {});
+          const isError = !!out && typeof out === 'object' && 'error' in out;
+          return ok(m.id, { content: [{ type: 'text', text: JSON.stringify(out) }], structuredContent: out, isError });
+        } catch (e) {
+          // Tool failures are results the model can read and react to, not protocol errors.
+          return ok(m.id, { content: [{ type: 'text', text: `Could not read scanner data: ${e instanceof Error ? e.message : String(e)}` }], isError: true });
+        }
+      }
+      case 'prompts/list':
+        return ok(m.id, { prompts: PROMPTS.map(({ name, title, description, arguments: args }) => ({ name, title, description, arguments: args })) });
+      case 'prompts/get': {
+        const pr = PROMPTS.find((x) => x.name === p.name);
+        if (!pr) return fail(m.id, -32602, `Unknown prompt: ${String(p.name)}`);
+        const args = (p.arguments as Record<string, string>) ?? {};
+        return ok(m.id, { description: pr.description, messages: [{ role: 'user', content: { type: 'text', text: pr.text(args.focus) } }] });
+      }
+      case 'resources/list':
+        return ok(m.id, { resources: [] });
+      case 'resources/templates/list':
+        return ok(m.id, { resourceTemplates: [] });
+      default:
+        return fail(m.id, -32601, `Method not found: ${m.method}`);
+    }
+  } catch (e) {
+    return fail(m.id, -32603, e instanceof Error ? e.message : 'Internal error');
+  }
+}
+
+/** A JSON-RPC body may be a single message or a batch. */
+export async function handleBody(body: unknown, ds: DataSource): Promise<RpcResponse | RpcResponse[] | null> {
+  if (Array.isArray(body)) {
+    const out = (await Promise.all(body.map((b) => handleRpc(b, ds)))).filter((x): x is RpcResponse => x !== null);
+    return out.length ? out : null;
+  }
+  return handleRpc(body, ds);
+}

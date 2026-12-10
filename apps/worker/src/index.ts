@@ -6,6 +6,7 @@ import { market } from './market';
 import { internal, scanner } from './scanner';
 import { sync } from './sync';
 import { push, pushInternal } from './push';
+import { mcp } from './mcp';
 
 export type { Env };
 
@@ -40,6 +41,7 @@ app.route('/api/internal', internal);
 app.route('/api/sync', sync);
 app.route('/api/push', push);
 app.route('/api/internal/push', pushInternal);
+app.route('/api/mcp', mcp);
 
 async function snapshotAsOf(db?: D1Database): Promise<number | null> {
   if (!db) return null;

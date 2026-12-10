@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { allocate, DEFAULT_ALLOC, edgeOf, effectiveVerdict, rankByEdge, type Edge, type Quote, type TradePlan } from '@ichimoku/core';
+import { allocate, bestSetupOrder, DEFAULT_ALLOC, effectiveVerdict, setupMetrics, type Quote, type SetupMetrics, type TradePlan } from '@ichimoku/core';
 import { ApiError } from './api';
 import { useAlerts } from './alerts';
 import { useBoard, type BoardRow } from './board';
 import { ErrorBlock, FreshnessBadge, Star } from './components';
 import { useLiveQuotes, useMarket, useSnapshot } from './data';
-import { ago, lakhCrore, pct, rupees, rupees0 } from './format';
+import { ago, lakhCrore, rupees, rupees0 } from './format';
 import { askPermission, notifySupported } from './Notifications';
 import { enablePush, pushSupported } from './push';
-import { PlanCard, VerdictChip } from './PlanCard';
+import { PlanCard } from './PlanCard';
 import { useUI } from './store';
 import { Card, Chip, Empty, Skeleton, cx } from './ui';
 
@@ -140,82 +140,53 @@ function MarketStrip() {
 
 /* ───────────────────────── live board ───────────────────────── */
 
-type Odds = { edge: Edge; verdict: string; t1Pct: number | null; t2Pct: number | null; t3Pct: number | null; stopPct: number | null; hold: number };
+type Odds = { verdict: string; stopPct: number | null };
 const EMPTY_ODDS = new Map<string, Odds>();
-type Row = BoardRow & { odds?: Odds };
+type Row = BoardRow & { odds?: Odds; m: SetupMetrics };
 
 const TABS = {
-  odds: { label: 'Best odds', hint: 'Biggest expected gain, then average result per trade, from how each stock moved after its past signals' },
-  momentum: { label: 'Momentum now', hint: "Today's move, weighted by volume vs a normal day" },
-  since: { label: 'Top since signal', hint: 'Biggest gain since the current Ichimoku setup started' },
-  fresh: { label: 'Fresh signals', hint: 'Setups that started in the last 5 sessions' },
+  best: { label: 'Best setups', hint: 'Score 6 or more right now, then the best reward for the risk, weighted by how often it worked' },
+  fresh: { label: 'Fresh signals', hint: 'Bullish setups that started in the last 5 sessions: early in the move' },
+  momentum: { label: 'Moving now', hint: "Up today, strongest move weighted by volume vs a normal day" },
 } as const;
 type Tab = keyof typeof TABS;
-const SCORES = { 6.5: '7 & 6.5', 6: '6+', 0: 'All bullish' } as const;
-type MinScore = 6.5 | 6 | 0;
 
 function pick(tab: Tab, rows: Row[]): Row[] {
   switch (tab) {
-    case 'odds':
-      return [...rows].sort((a, b) =>
-        (b.odds?.edge.gainPct ?? -99) - (a.odds?.edge.gainPct ?? -99) ||
-        (b.odds?.edge.evPct ?? -99) - (a.odds?.edge.evPct ?? -99) || (b.odds?.edge.pT1 ?? 0) - (a.odds?.edge.pT1 ?? 0) || b.score - a.score || b.row.rank - a.row.rank);
+    case 'best':
+      return rows.filter((b) => b.score >= 6).sort((a, b) => bestSetupOrder({ score: a.score, m: a.m, rank: a.row.rank }, { score: b.score, m: b.m, rank: b.row.rank }));
+    case 'fresh':
+      return rows.filter((b) => b.row.age > 0 && b.row.age <= 5).sort((a, b) => bestSetupOrder({ score: a.score, m: a.m, rank: a.row.rank }, { score: b.score, m: b.m, rank: b.row.rank }));
     case 'momentum':
       return rows.filter((b) => (b.dayPct ?? 0) > 0).sort((a, b) => b.momentum - a.momentum);
-    case 'since':
-      return rows.filter((b) => b.sinceSignal != null).sort((a, b) => b.sinceSignal! - a.sinceSignal!);
-    case 'fresh':
-      return rows.filter((b) => b.row.age > 0 && b.row.age <= 5).sort((a, b) => b.score - a.score || (b.dayPct ?? 0) - (a.dayPct ?? 0));
   }
 }
 
 const ROWS = 12;
 const ROW_H = 'h-[52px]';
 
-/** Stock-specific expected gain; falls back to the chart's resistance target until the run-up history exists. */
-/**
- * Stock-specific expected gain with its timeline; falls back to the chart's resistance target (and the plan's
- * holding window) until the stock's run-up history exists.
- */
-function Target({ o }: { o?: Odds }) {
-  if (!o) return <span className="text-muted">—</span>;
-  const g = o.edge.gainPct;
-  const main = g ?? o.t3Pct;
-  if (main == null) return <span className="text-muted" title="No resistance above and no run-up history yet">—</span>;
-  const days = g != null && o.edge.gainDays != null ? Math.max(1, Math.round(o.edge.gainDays)) : null;
-  const when = days != null ? `in ~${days}d` : `within ${o.hold}d`;
-  const tip = g != null
-    ? `After its ${o.edge.nStock} past signals this stock ran up ${sp(g, 1)} on average${days != null ? `, typically by session ${days}` : ''} (blended with all stocks). Next resistance ${o.t3Pct != null ? sp(o.t3Pct, 1) : 'none'} · stop −${o.stopPct?.toFixed(1)}% · time exit after ${o.hold} sessions`
-    : `Next chart resistance above the entry; the plan exits after ${o.hold} sessions if it is not reached. Stop −${o.stopPct?.toFixed(1)}%`;
-  return (
-    <span title={tip}>
-      <span className="font-semibold text-bull">{sp(main, 1)}</span>
-      <span className="block text-[10px] leading-3 text-muted">{when} · stop −{o.stopPct?.toFixed(1)}%</span>
-    </span>
-  );
-}
+const rrTone = (rr: number | null) => (rr == null ? 'text-muted' : rr >= 2 ? 'text-bull font-semibold' : rr >= 1.2 ? 'text-fg' : 'text-muted');
+const winTone = (w: number | null) => (w == null ? 'text-muted' : w >= 0.4 ? 'text-bull font-semibold' : w >= 0.3 ? 'text-fg' : 'text-muted');
 
-function BoardTable({ rows, limit }: { rows: Row[]; limit: number }) {
+function BoardTable({ rows, limit, tab }: { rows: Row[]; limit: number; tab: Tab }) {
   const shown = rows.slice(0, limit);
   return (
     <div className="-mx-4 overflow-x-auto sm:-mx-5">
       {/* Fixed column widths: switching tabs never moves the columns. */}
-      <table className="num w-full min-w-[740px] table-fixed text-sm">
+      <table className="num w-full min-w-[680px] table-fixed text-sm">
         <colgroup>
-          <col className="w-10" /><col /><col className="w-[76px]" /><col className="w-[84px]" /><col className="w-[74px]" /><col className="w-[86px]" /><col className="w-[52px]" /><col className="w-[104px]" /><col className="w-[68px]" /><col className="w-[52px]" />
+          <col className="w-10" /><col /><col className="w-[76px]" /><col className="w-[96px]" /><col className="w-[84px]" /><col className="w-[64px]" /><col className="w-[64px]" /><col className="w-[60px]" />
         </colgroup>
         <thead>
           <tr className="label border-b border-line text-left [&>th]:whitespace-nowrap [&>th]:px-2 [&>th]:pb-2 [&>th]:font-semibold">
             <th></th>
             <th>Stock</th>
-            <th>Score</th>
-            <th className="text-right">Price</th>
-            <th className="text-right">Today</th>
-            <th className="text-right" title="Gain since the current setup started">Since signal</th>
-            <th className="text-right" title="How often this setup on this stock reached +5% before the stop (its own history blended with all stocks)">Win %</th>
-            <th className="text-right" title="Expected gain from this stock: how far it typically ran after its own past signals (best high vs entry). Below: the next chart resistance, or the stop.">Target</th>
-            <th className="text-right" title="Average result per trade for this setup on this stock after charges, counting the losers too (historical)">Avg/trade</th>
-            <th className="pr-4 text-right sm:pr-5" title="Volume so far vs a normal day, adjusted for time of day">Vol</th>
+            <th title="Ichimoku score out of 7 (trend quality). Live during the session.">Score</th>
+            <th className="text-right">Price · today</th>
+            <th className="text-right" title="How far this stock typically ran after its own past signals (blended with all stocks), and by when">Upside</th>
+            <th className="text-right" title="Distance to the stop (just under Kijun or 1.75 ATR)">Risk</th>
+            <th className="text-right" title="Upside divided by risk. 2× means the typical gain is twice the loss at the stop.">Reward</th>
+            <th className="pr-4 text-right sm:pr-5" title="Share of this stock's past signals that reached +5% before the stop">Win</th>
           </tr>
         </thead>
         <tbody>
@@ -223,47 +194,40 @@ function BoardTable({ rows, limit }: { rows: Row[]; limit: number }) {
             <tr key={b.row.key} className={cx('group border-b border-line/60 hover:bg-surface2/60', ROW_H)}>
               <td className="pl-1.5 sm:pl-2.5"><Star row={b.row} price={b.ltp} /></td>
               <td className="px-2">
-                <Link to="/stock/$key" params={{ key: b.row.key }} className="block min-w-0">
+                <Link to="/stock/$key" params={{ key: b.row.key }} className="block min-w-0" title={b.row.name}>
                   <span className="flex items-center gap-1.5">
                     <span className="truncate font-semibold group-hover:underline">{b.row.sym}</span>
                     {b.odds?.verdict === 'BUY_SETUP' && <Chip tone="bull">BUY</Chip>}
                   </span>
-                  <span className="block truncate text-xs text-muted">{b.row.name}</span>
+                  <span className="block truncate text-xs text-muted">
+                    {b.sinceSignal != null ? <>signal {b.row.age}d ago · <span className={toneText(b.sinceSignal)}>{sp(b.sinceSignal, 1)}</span></> : b.row.name}
+                  </span>
                 </Link>
               </td>
               <td className="px-2"><Score score={b.score} close={b.row.score} live={!!b.now} /></td>
-              <td className="px-2 text-right">{rupees(b.ltp)}</td>
-              <td className="px-2 text-right"><Pill v={b.dayPct} className="!min-w-0" /></td>
               <td className="px-2 text-right">
-                {b.sinceSignal == null ? <span className="text-muted">—</span> : (
-                  <span title={`Setup started ${b.row.age} session(s) ago near ₹${b.signalPrice!.toFixed(2)}`}>
-                    <span className={cx('font-semibold', toneText(b.sinceSignal))}>{sp(b.sinceSignal, 1)}</span>
-                    <span className="ml-1 text-xs text-muted">{b.row.age}d</span>
+                <span className="block">{rupees(b.ltp)}</span>
+                <span className={cx('block text-xs', toneText(b.dayPct))}>
+                  {sp(b.dayPct, 2)}{tab === 'momentum' && b.projRvol != null && <span className="text-muted"> · vol {b.projRvol.toFixed(1)}×</span>}
+                </span>
+              </td>
+              <td className="px-2 text-right">
+                {b.m.upside != null ? (
+                  <span title={`After ${b.m.n} past signals on this stock (blended with all stocks) the best gain averaged ${sp(b.m.upside, 1)}, typically by session ${b.m.days}. An average, not a promise.`}>
+                    <span className="block font-semibold text-bull">{sp(b.m.upside, 1)}</span>
+                    <span className="block text-[11px] leading-3 text-muted">in ~{b.m.days}d</span>
                   </span>
-                )}
+                ) : <span className="text-muted">—</span>}
               </td>
-              <td className="px-2 text-right">
-                {b.odds?.edge.pT1 != null ? (
-                  <span className={cx('font-semibold', b.odds.edge.pT1 >= 0.4 ? 'text-bull' : b.odds.edge.pT1 >= 0.3 ? 'text-fg' : 'text-muted')} title={`${b.odds.edge.nStock} past trades on this stock · ${b.odds.edge.confidence.toLowerCase()} confidence`}>
-                    {(b.odds.edge.pT1 * 100).toFixed(0)}%
-                  </span>
-                ) : <span className="text-muted" title="Not a trade-plan candidate today: no estimate">—</span>}
-              </td>
-              <td className="px-2 text-right">
-                <Target o={b.odds} />
-              </td>
-              <td className="px-2 text-right">
-                {b.odds?.edge.evPct != null ? <span className={cx('font-semibold', toneText(b.odds.edge.evPct))}>{sp(b.odds.edge.evPct, 2)}</span> : <span className="text-muted">—</span>}
-              </td>
-              <td className="pr-4 text-right sm:pr-5">
-                {b.projRvol != null ? <span className={cx(b.projRvol >= 2 ? 'font-semibold text-accent' : b.projRvol >= 1.2 ? 'text-fg' : 'text-muted')}>{b.projRvol.toFixed(1)}×</span> : <span className="text-muted" title="Previous session">{b.row.rvol.toFixed(1)}×</span>}
-              </td>
+              <td className="px-2 text-right">{b.m.risk != null ? <span className="text-bear">−{b.m.risk.toFixed(1)}%</span> : <span className="text-muted">—</span>}</td>
+              <td className={cx('px-2 text-right', rrTone(b.m.rr))}>{b.m.rr != null ? `${b.m.rr.toFixed(1)}×` : '—'}</td>
+              <td className={cx('pr-4 text-right sm:pr-5', winTone(b.m.win))}>{b.m.win != null ? `${Math.round(b.m.win * 100)}%` : '—'}</td>
             </tr>
           ))}
           {/* Keep the card the same height on every tab. */}
           {shown.length < Math.min(limit, ROWS) && Array.from({ length: Math.min(limit, ROWS) - shown.length }, (_, i) => (
             <tr key={`pad${i}`} className={ROW_H} aria-hidden>
-              {i === 0 && shown.length === 0 ? <td colSpan={10} className="text-center text-sm text-muted">Nothing in this list right now.</td> : <td colSpan={10} />}
+              {i === 0 && shown.length === 0 ? <td colSpan={8} className="text-center text-sm text-muted">Nothing in this list right now.</td> : <td colSpan={8} />}
             </tr>
           ))}
         </tbody>
@@ -273,25 +237,17 @@ function BoardTable({ rows, limit }: { rows: Row[]; limit: number }) {
 }
 
 function LiveBoard({ universe, odds, liveOk, asof }: { universe: BoardRow[]; odds: Map<string, Odds>; liveOk: boolean; asof: number | null }) {
-  const [tab, setTab] = useState<Tab>('odds');
-  const [minScore, setMinScore] = useState<MinScore>(6.5);
+  const [tab, setTab] = useState<Tab>('best');
   const [more, setMore] = useState(false);
-  const rows = useMemo(() => pick(tab, universe.filter((b) => b.score >= minScore).map((b) => ({ ...b, odds: odds.get(b.row.key) }))), [tab, universe, odds, minScore]);
+  const rows = useMemo(() => pick(tab, universe.map((b) => {
+    const o = odds.get(b.row.key);
+    return { ...b, odds: o, m: setupMetrics(b.row, { price: b.ltp, stopPct: o?.stopPct }) };
+  })), [tab, universe, odds]);
   return (
     <Card className="min-w-0">
-      <div className="mb-3 flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold tracking-tight">Top setups</h2>
-          <p className="truncate text-xs text-muted">{TABS[tab].hint}.{asof ? ` Prices ${ago(asof)}.` : ''}{!liveOk && ' Live prices unavailable: last close.'}</p>
-        </div>
-        <div role="group" aria-label="Minimum Ichimoku score" className="flex shrink-0 rounded-lg border border-line p-0.5 text-xs">
-          {([6.5, 6, 0] as MinScore[]).map((s) => (
-            <button key={s} aria-pressed={minScore === s} onClick={() => { setMinScore(s); setMore(false); }}
-              className={cx('rounded-md px-2 py-1 font-semibold', minScore === s ? 'bg-fg text-bg' : 'text-muted hover:text-fg')}>
-              {SCORES[s]}
-            </button>
-          ))}
-        </div>
+      <div className="mb-3 min-w-0">
+        <h2 className="text-base font-semibold tracking-tight">Top setups</h2>
+        <p className="truncate text-xs text-muted">{TABS[tab].hint}.{asof ? ` Prices ${ago(asof)}.` : ''}{!liveOk && ' Live prices unavailable: last close.'}</p>
       </div>
       <div role="tablist" className="mb-2 flex flex-wrap gap-x-1 border-b border-line">
         {(Object.keys(TABS) as Tab[]).map((t) => (
@@ -301,9 +257,9 @@ function LiveBoard({ universe, odds, liveOk, asof }: { universe: BoardRow[]; odd
           </button>
         ))}
       </div>
-      <BoardTable rows={rows} limit={more ? 40 : ROWS} />
+      <BoardTable rows={rows} limit={more ? 40 : ROWS} tab={tab} />
       <div className="mt-3 flex items-center justify-between gap-3 text-xs text-muted">
-        <span>{rows.length} stock{rows.length === 1 ? '' : 's'} · Win % = reached +5% before the stop in past signals · Avg/trade counts wins and losses · past results, not a promise</span>
+        <span>{rows.length} stock{rows.length === 1 ? '' : 's'} · Upside and Win come from each stock's past signals: history, not a promise. Reward 2× = typical gain is twice the loss at the stop.</span>
         {rows.length > ROWS && (
           <button onClick={() => setMore((m) => !m)} className="shrink-0 rounded-lg border border-line px-3 py-1.5 font-semibold hover:text-fg">
             {more ? 'Show fewer' : `Show ${Math.min(40, rows.length) - ROWS} more`}
@@ -416,17 +372,13 @@ export function Desk() {
     const vOf = (p: TradePlan) => effectiveVerdict(p, settings.userChecksEvents);
     const buys = d.plans.filter((p) => vOf(p) === 'BUY_SETUP').sort((a, b) => b.rank - a.rank);
     const watchN = d.plans.filter((p) => vOf(p) === 'WATCH').length;
-    const verdicts: Record<string, string> = Object.fromEntries(d.plans.map((p) => [p.key, vOf(p)]));
     const alloc = allocate(buys, [], { ...DEFAULT_ALLOC, capital: settings.capital, riskPct: settings.riskPct, maxPositionPct: settings.maxPositionPct });
     const blockers = new Map<string, number>();
     for (const p of d.plans) if (vOf(p) === 'WATCH') for (const g of p.gates) if (g.status !== 'PASS' && g.id !== 'adv') blockers.set(g.label, (blockers.get(g.label) ?? 0) + 1);
-    const odds = rankByEdge(d.plans.filter((p) => vOf(p) !== 'NO_TRADE'), d.evidence?.pooled, vOf).slice(0, 8);
-    const up = (t: number, p: TradePlan) => (p.entry.trigger > 0 ? (t / p.entry.trigger - 1) * 100 : null);
-    const edges = new Map<string, Odds>(d.plans.map((p) => [p.key, { edge: edgeOf(p, d.evidence?.pooled), verdict: vOf(p), t1Pct: up(p.targets.t1, p), t2Pct: up(p.targets.t2, p), t3Pct: p.targets.t3 != null ? up(p.targets.t3, p) : null, stopPct: p.stopPct, hold: p.holdSessions }]));
-    return { verdicts, buys, watchN, alloc, odds, edges, blockers: [...blockers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4) };
+    const edges = new Map<string, Odds>(d.plans.map((p) => [p.key, { verdict: vOf(p), stopPct: p.stopPct }]));
+    return { buys, watchN, alloc, edges, blockers: [...blockers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4) };
   }, [d, settings]);
 
-  const liveBy = useMemo(() => new Map(universe.map((b) => [b.row.key, b])), [universe]);
   // Freshness of the board = its most recently updated price (one quiet stock must not mark everything stale).
   const newest = useMemo(() => {
     const ts = (live.data?.quotes ?? []).reduce((m, q) => Math.max(m, q.ts), 0);
@@ -538,38 +490,6 @@ export function Desk() {
           <div className="grid gap-4 lg:grid-cols-2">{view.buys.slice(0, 10).map((p) => <PlanCard key={p.key} plan={p} evidence={d!.evidence?.pooled} compact />)}</div>
         )}
       </section>
-
-      {view && view.odds.length > 0 && (
-        <Card>
-          <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-            <div>
-              <h2 className="text-base font-semibold tracking-tight">Closest to a buy</h2>
-              <p className="text-xs text-muted">Best historical odds for the desk's rule, net of charges. Past frequencies, not a promise.</p>
-            </div>
-          </div>
-          <div className="-mx-4 overflow-x-auto sm:-mx-5">
-            <table className="num w-full min-w-[620px] text-sm">
-              <thead><tr className="label border-b border-line text-left [&>th]:px-2 [&>th]:pb-2"><th className="!pl-4 sm:!pl-5">Stock</th><th>Verdict</th><th className="text-right">Today</th><th className="text-right" title="Share of similar past signals that reached +5% before the stop">Hit +5% first</th><th className="text-right">Avg net</th><th className="text-right">Net R:R</th><th className="!pr-4 sm:!pr-5">Evidence</th></tr></thead>
-              <tbody>
-                {view.odds.map((p) => {
-                  const b = liveBy.get(p.key);
-                  return (
-                    <tr key={p.key} className="border-b border-line/60 last:border-0 hover:bg-surface2/60 [&>td]:px-2 [&>td]:py-2">
-                      <td className="!pl-4 font-semibold sm:!pl-5"><Link to="/stock/$key" params={{ key: p.key }} className="hover:underline">{p.sym}</Link></td>
-                      <td><VerdictChip v={view.verdicts[p.key] as TradePlan['verdict']} /></td>
-                      <td className="text-right"><Pill v={b?.dayPct} /></td>
-                      <td className="text-right">{p.edge.pT1 === null ? '—' : `${(p.edge.pT1 * 100).toFixed(0)}%`}</td>
-                      <td className={cx('text-right', toneText(p.edge.evPct))}>{pct(p.edge.evPct)}</td>
-                      <td className="text-right">{p.rrNet.toFixed(2)}</td>
-                      <td className="!pr-4 text-xs text-muted sm:!pr-5">{p.edge.nStock} own trades · {p.edge.confidence.toLowerCase()}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
 
       {view && view.alloc.lines.length > 0 && (
         <Card>

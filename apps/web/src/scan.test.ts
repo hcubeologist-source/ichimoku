@@ -15,17 +15,20 @@ describe('scanner items', () => {
     row('BEAR', { band: 'STRONG_BEARISH', score: -6, conf: -1, rank: 0 }),
     row('POOR', { liq: 'POOR', rank: 5 }),
   ];
-  it('groups strongest band first, relevance inside group, hides bearish by default', () => {
-    const items = buildItems(rows, DEFAULT_FILTERS, []);
-    expect(items.map((i) => (i.type === 'header' ? `#${i.band}` : i.row.sym))).toEqual(['#STRONG_BULLISH', 'HIGH', 'LOW', 'POOR', '#BULLISH_WATCHLIST', 'WATCH']);
+  it('groups strongest band first, hides bearish by default; best setups only keeps confirmed liquid 6+', () => {
+    const order = (f: Partial<typeof DEFAULT_FILTERS>) => buildItems(rows, { ...DEFAULT_FILTERS, ...f }, []).map((i) => (i.type === 'header' ? `#${i.band}` : i.row.sym));
+    expect(order({ best: false, sort: 'score' })).toEqual(['#STRONG_BULLISH', 'HIGH', 'LOW', 'POOR', '#BULLISH_WATCHLIST', 'WATCH']);
+    expect(order({})).toEqual(['#STRONG_BULLISH', 'HIGH', 'LOW']);
   });
-  it('filters: liquidity, confirmed, search, watchlist, bearish when asked', () => {
+  it('filters: search finds anything bullish, watchlist, bearish when asked', () => {
     const syms = (f: Partial<typeof DEFAULT_FILTERS>, w: string[] = []) => buildItems(rows, { ...DEFAULT_FILTERS, ...f }, w).filter((i) => i.type === 'row').map((i) => (i as { row: SnapshotRow }).row.sym);
-    expect(syms({ liq: ['GOOD', 'OKAY'] })).not.toContain('POOR');
-    expect(syms({ search: 'hig' })).toEqual(['HIGH']);
+    expect(syms({ search: 'wat' })).toEqual(['WATCH']);
     expect(syms({ watchlistOnly: true }, ['NSE_EQ|BEAR'])).toEqual(['BEAR']);
-    expect(syms({ bands: ['STRONG_BEARISH'] })).toEqual(['BEAR']);
-    expect(syms({ volSurge: true })).toEqual([]);
-    expect(syms({ fresh: true, nearKijun: true })).toEqual(['HIGH', 'LOW', 'POOR', 'WATCH']);
+    expect(syms({ bands: ['STRONG_BEARISH'], best: false })).toEqual(['BEAR']);
+    expect(syms({ best: false, fresh: true, nearKijun: true, sort: 'score' })).toEqual(['HIGH', 'LOW', 'POOR', 'WATCH']);
+  });
+  it('best-setups order: whole score points first, then reward:risk', () => {
+    const r = [row('A', { score: 6.5, kijunPct: 5, exp: { g: 6, d: 4, p: 0.4, n: 10 } }), row('B', { score: 6, kijunPct: 1, exp: { g: 6, d: 4, p: 0.4, n: 10 } }), row('C', { score: 7, kijunPct: 1, exp: { g: 3, d: 4, p: 0.3, n: 10 } })];
+    expect(buildItems(r, DEFAULT_FILTERS, []).filter((i) => i.type === 'row').map((i) => (i as { row: SnapshotRow }).row.sym)).toEqual(['C', 'B', 'A']);
   });
 });
