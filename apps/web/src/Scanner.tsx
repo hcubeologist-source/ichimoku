@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { useWindowVirtualizer } from '@tanstack/react-virtual';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { addSessions, displayScore, hasHalfPoint, SIZE_LABEL, STAGE_LABEL, type Stage } from '@ichimoku/core';
 import { ApiError } from './api';
 import { ErrorBlock, Star } from './components';
@@ -160,7 +160,14 @@ export function Scanner() {
 
   const parentRef = useRef<HTMLDivElement>(null);
   const wide = typeof window !== 'undefined' && window.matchMedia('(min-width: 1280px)').matches;
-  const v = useWindowVirtualizer({ count: rows.length, estimateSize: () => (wide ? 48 : 64), overscan: 10, scrollMargin: parentRef.current?.offsetTop ?? 0 });
+  // The page scrolls inside #app-scroll (the app shell keeps the header and the phone's bottom bar fixed), not the window.
+  const scroller = () => document.getElementById('app-scroll');
+  const marginOf = () => {
+    const el = parentRef.current;
+    const sc = scroller();
+    return el && sc ? el.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop : 0;
+  };
+  const v = useVirtualizer({ count: rows.length, estimateSize: () => (wide ? 48 : 64), overscan: 10, getScrollElement: scroller, scrollMargin: marginOf() });
   const with5d = useMemo(() => all.some((x) => x.d5 != null), [all]);
 
   if (snap.isLoading) return <SkeletonList />;

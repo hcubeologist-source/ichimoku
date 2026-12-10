@@ -117,15 +117,15 @@ export function AlertEngine() {
 
   if (!toasts.length) return null;
   return (
-    <div aria-live="polite" className="pointer-events-none fixed bottom-20 right-3 z-40 flex w-[min(24rem,calc(100vw-1.5rem))] flex-col gap-2 lg:bottom-4">
-      {toasts.map((a) => {
+    <div aria-live="polite" className="pointer-events-none fixed bottom-[4.75rem] right-3 z-40 flex w-[min(24rem,calc(100vw-1.5rem))] flex-col gap-2 lg:bottom-4">
+      {toasts.slice(0, 2).map((a) => {
         const t = toneOf(a);
         return (
           <Link key={a.id} to="/stock/$key" params={{ key: a.key }} onClick={() => setToasts((x) => x.filter((y) => y.id !== a.id))}
             className={cx('pointer-events-auto block rounded-lg border-l-4 border border-line bg-surface/95 p-3 shadow-2xl backdrop-blur', t === 'bull' ? 'border-l-bull' : t === 'bear' ? 'border-l-bear' : 'border-l-warn')}>
             <span className="block text-sm font-semibold">{a.title}</span>
-            <span className="block text-xs text-muted">{a.text}</span>
-            {a.action && <span className="mt-1 block text-xs"><b>Next step:</b> {a.action}</span>}
+            <span className="line-clamp-2 block text-xs text-muted">{a.text}</span>
+            {a.action && <span className="mt-1 hidden text-xs sm:block"><b>Next step:</b> {a.action}</span>}
           </Link>
         );
       })}

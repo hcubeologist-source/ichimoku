@@ -221,8 +221,10 @@ export function summarize(txns: readonly Txn[], valued: readonly ValuedPosition[
   const cashFromSales = Math.max(0, peak - net);
   // Sheet: absolute return = current value + cash from sales - capital invested.
   const abs = currentValue + cashFromSales - peak;
-  // Sheet: the closing flow is current value + cash from sales, dated today.
-  if (currentValue + cashFromSales > 0) flows.push({ date: today, amount: currentValue + cashFromSales });
+  // XIRR: money in on each buy date, money out on each sell date (already in `flows`), and what is still held counted
+  // as received today. The sheet also adds cash from sales to this last flow, which counts every sale twice and
+  // inflates the figure, so it is deliberately not copied here.
+  if (currentValue > 0) flows.push({ date: today, amount: currentValue });
   return {
     capitalInvested: round(peak),
     currentValue: round(currentValue),
@@ -319,7 +321,7 @@ function valid(iso: string): string | null {
 /** "₹1,212.90", "1212.9", "Rs. 1,212" to 1212.9. */
 export function parseAmount(v: string): number | null {
   // Drop currency marks, including a rupee sign mangled to "?" or U+FFFD by a non-UTF-8 export.
-  const s = v.replace(/rs\.?|inr/gi, '').replace(/[^0-9.\-]/g, '');
+  const s = v.replace(/rs\.?|inr/gi, '').replace(/[^0-9.-]/g, '');
   if (!s) return null;
   const n = Number(s);
   return Number.isFinite(n) ? n : null;

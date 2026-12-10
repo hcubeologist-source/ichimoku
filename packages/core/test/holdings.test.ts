@@ -57,6 +57,13 @@ describe('holdings (average cost, as the investment sheet)', () => {
     expect(v[0]!.dayPnl).toBe(30);
   });
 
+  it('summary XIRR counts a sale once: buy 100, sell half for 80 after a year, hold the rest worth 120', () => {
+    const one = [t({ symbol: 'Z', side: 'buy', qty: 2, price: 50, date: '2025-01-01' }), t({ symbol: 'Z', side: 'sell', qty: 1, price: 80, date: '2026-01-01' })];
+    const s = summarize(one, valueHoldings(holdingsOf(one, '2026-01-01'), () => ({ ltp: 120, prevClose: 120 })), '2026-01-01');
+    // out 100 on day 0, in 80 + 120 = 200 a year later: exactly 100% a year
+    expect(s.xirr).toBeCloseTo(100, 0);
+  });
+
   it('xirr of a doubling over one year is about 100%', () => {
     expect(xirr([{ date: '2025-01-01', amount: -100 }, { date: '2026-01-01', amount: 200 }])).toBeCloseTo(100, 0);
   });

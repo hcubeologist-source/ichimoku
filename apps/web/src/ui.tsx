@@ -217,5 +217,6 @@ export const Icons = {
   warn: I(<><path d="M12 3 2 20h20L12 3Z" /><path d="M12 10v4M12 17h.01" /></>, 16),
   info: I(<><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></>, 16),
   menu: I(<path d="M4 7h16M4 12h16M4 17h16" />),
+  close: I(<path d="M6 6l12 12M18 6L6 18" />),
   lock: I(<><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>, 16),
 };

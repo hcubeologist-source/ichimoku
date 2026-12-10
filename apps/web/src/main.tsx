@@ -7,6 +7,7 @@ import './index.css';
 import { startAuth, useSession } from './supabase';
 import { startUserSync, stopUserSync } from './userdata';
 import { refreshPush } from './push';
+import { registerSW } from 'virtual:pwa-register';
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 15_000, retry: 1 } } });
 
@@ -36,3 +37,20 @@ createRoot(document.getElementById('root')!).render(
     </QueryClientProvider>
   </StrictMode>,
 );
+
+// A new deploy is picked up on a normal refresh: the new service worker takes over at once and the page reloads once.
+// `registerSW` (autoUpdate) reloads when the new worker activates; re-check when the tab regains focus and every 15 min.
+if (import.meta.env.PROD) {
+  registerSW({
+    immediate: true,
+    onRegisteredSW(_url, reg) {
+      if (!reg) return;
+      const check = () => void reg.update().catch(() => undefined);
+      document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && check());
+      setInterval(check, 15 * 60_000);
+    },
+  });
+}
+
+// Dev only: lets the layout be checked at phone size without a login (the data calls simply fail).
+if (import.meta.env.DEV) (window as unknown as { __session: typeof useSession }).__session = useSession;

@@ -1,12 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { allocate, DEFAULT_ALLOC, displayScore, effectiveVerdict, hasHalfPoint, liveStage, relevance, setupMetrics, sizeTiers, type MetricId, type MomentumStart, type Quote, type SetupMetrics, type Size, type StageView, type TradePlan } from '@ichimoku/core';
-import { Info, SortHead, sortBy, type SortState } from './table';
+import { allocate, DEFAULT_ALLOC, displayScore, effectiveVerdict, type TradePlan } from '@ichimoku/core';
 import { ApiError } from './api';
 import { useAlerts } from './alerts';
 import { useBoard, type BoardRow } from './board';
-import { ErrorBlock, FreshnessBadge, Star } from './components';
-import { useLiveQuotes, useMarket, useSnapshot } from './data';
+import { ErrorBlock, FreshnessBadge } from './components';
+import { useMarket, useSnapshot } from './data';
 import { ago, lakhCrore, rupees, rupees0 } from './format';
 import { askPermission, notifySupported } from './Notifications';
 import { enablePush, pushSupported } from './push';
@@ -27,7 +26,6 @@ const sp = (n: number | null | undefined, d = 2) => {
   const r = Number(n.toFixed(d)) || 0; // no "-0.0%"
   return `${r > 0 ? '+' : ''}${r.toFixed(d)}%`;
 };
-const px = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 });
 
 /** Percent with a soft coloured background: the main number on every row. */
 function Pill({ v, d = 2, className = '' }: { v: number | null | undefined; d?: number; className?: string }) {
@@ -35,172 +33,6 @@ function Pill({ v, d = 2, className = '' }: { v: number | null | undefined; d?: 
     <span className={cx('num inline-flex min-w-[4.5rem] justify-end rounded-md px-1.5 py-0.5 text-sm font-semibold', v == null ? 'text-muted' : v > 0 ? 'bg-bull/12 text-bull' : v < 0 ? 'bg-bear/12 text-bear' : 'text-muted', className)}>
       {sp(v, d)}
     </span>
-  );
-}
-
-/** Ichimoku score out of 7 in whole points (same `displayScore` as the Scanner and the MCP), with a 7-segment bar. */
-function Score({ score: points, close: closePoints, live }: { score: number; close?: number; live?: boolean }) {
-  const score = displayScore(points);
-  const close = closePoints != null ? displayScore(closePoints) : undefined;
-  const moved = live && close != null && close !== score;
-  const half = hasHalfPoint(points) ? ' Moderate volume adds a half point (not shown).' : '';
-  const tip = live
-    ? `Live Ichimoku score ${score} of 7 from the current price (provisional until the 15:30 close). Last close: ${close}${moved ? (score > close! ? ' (up)' : ' (down)') : ''}.${half}`
-    : `Ichimoku score ${score} of 7 at the last close (cloud, Tenkan/Kijun, span colour, volume, Kijun distance).${half}`;
-  return (
-    <span className="relative inline-flex items-center gap-1.5" title={tip}>
-      <span className={cx('num w-4 text-right text-sm font-bold', score >= 7 ? 'text-bull' : score >= 6 ? 'text-fg' : 'text-muted')}>{score}</span>
-      <span className="inline-flex gap-[2px]" aria-hidden>
-        {Array.from({ length: 7 }, (_, i) => (
-          <span key={i} className={cx('h-3 w-1 rounded-sm', i < score ? (score >= 7 ? 'bg-bull' : 'bg-bull/60') : 'bg-line')} />
-        ))}
-      </span>
-    </span>
-  );
-}
-
-/* ───────────────────────── live board ───────────────────────── */
-
-type Odds = { verdict: string; stopPct: number | null };
-const EMPTY_ODDS = new Map<string, Odds>();
-type Row = BoardRow & { odds?: Odds; m: SetupMetrics; st: StageView; start: MomentumStart | null; rank: number };
-
-const TABS = {
-  starting: { label: 'Momentum starting', hint: 'Trends turning up right now on volume, before the day’s move is spent (live). Outside market hours: setups that started forming at the last close' },
-  best: { label: 'Best setups', hint: 'Score 6+, confirmed, not extended (within 6% of Kijun), ordered by score' },
-  large: { label: 'Large caps', hint: 'The 100 most traded stocks with a bullish trend, ordered by score' },
-  fresh: { label: 'Fresh', hint: 'Confirmed in the last 5 sessions: early in the move' },
-} as const;
-type Tab = keyof typeof TABS;
-type DeskSort = 'tab' | 'stock' | 'score' | 'price' | 'today' | 'upside' | 'risk' | 'rr' | 'win';
-
-function pick(tab: Tab, rows: Row[], sizes: Map<string, Size>, open: boolean): Row[] {
-  const byRank = (a: Row, b: Row) => b.rank - a.rank || b.row.turnoverCr - a.row.turnoverCr;
-  switch (tab) {
-    case 'starting': {
-      const live = rows.filter((b) => b.start?.dir === 1).sort((a, b) => b.start!.strength - a.start!.strength);
-      return live.length || open ? live : rows.filter((b) => b.st.stage === 'STARTING' && b.st.dir === 1).sort(byRank);
-    }
-    case 'best':
-      return rows.filter((b) => b.score >= 6 && b.row.conf === 1 && b.row.kijunPct >= 0 && b.row.kijunPct <= 6).sort(byRank);
-    case 'large':
-      return rows.filter((b) => sizes.get(b.row.key) === 'LARGE' && b.score >= 2).sort(byRank);
-    case 'fresh':
-      return rows.filter((b) => b.row.conf === 1 && b.row.age > 0 && b.row.age <= 5).sort(byRank);
-  }
-}
-
-const ROWS = 12;
-const ROW_H = 'h-[52px]';
-
-const rrTone = (rr: number | null) => (rr == null ? 'text-muted' : rr >= 2 ? 'text-bull font-semibold' : rr >= 1.2 ? 'text-fg' : 'text-muted');
-const winTone = (w: number | null) => (w == null ? 'text-muted' : w >= 0.4 ? 'text-bull font-semibold' : w >= 0.3 ? 'text-fg' : 'text-muted');
-
-const deskValue = (b: Row, k: DeskSort): number | null =>
-  k === 'stock' ? b.row.turnoverCr : k === 'score' ? b.score : k === 'price' ? b.ltp : k === 'today' ? b.dayPct : k === 'upside' ? b.m.upside : k === 'risk' ? b.m.risk : k === 'rr' ? b.m.rr : k === 'win' ? b.m.win : null;
-
-function BoardTable({ rows, limit, tab, sort, onSort }: { rows: Row[]; limit: number; tab: Tab; sort: SortState<DeskSort>; onSort: (k: DeskSort) => void }) {
-  const shown = rows.slice(0, limit);
-  const H = (k: DeskSort, label: string, info: MetricId | undefined, align?: 'right') => <SortHead k={k} sort={sort} onSort={onSort} info={info} align={align}>{label}</SortHead>;
-  return (
-    <div className="-mx-4 overflow-x-auto sm:-mx-5">
-      {/* Fixed column widths: switching tabs never moves the columns. */}
-      <table className="num w-full min-w-[740px] table-fixed text-sm">
-        <colgroup>
-          <col className="w-12" /><col /><col className="w-[108px]" /><col className="w-[92px]" /><col className="w-[76px]" /><col className="w-[84px]" /><col className="w-[68px]" /><col className="w-[60px]" /><col className="w-[80px]" />
-        </colgroup>
-        <thead>
-          <tr className="label border-b border-line text-left [&>th]:whitespace-nowrap [&>th]:px-2 [&>th]:pb-2 [&>th]:font-semibold">
-            <th></th>
-            <th>{H('stock', 'Stock', tab === 'starting' ? 'start' : 'stock')}</th>
-            <th>{H('score', 'Ichimoku', 'score')}</th>
-            <th>{H('price', 'Price', 'price', 'right')}</th>
-            <th>{H('today', 'Today', undefined, 'right')}</th>
-            <th>{H('upside', 'Upside', 'upside', 'right')}</th>
-            <th>{H('risk', 'Risk', 'risk', 'right')}</th>
-            <th>{H('rr', 'R:R', 'rr', 'right')}</th>
-            <th className="!pr-4 sm:!pr-5">{H('win', 'Win', 'win', 'right')}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map((b) => (
-            <tr key={b.row.key} className={cx('group border-b border-line/60 hover:bg-surface2/60', ROW_H)}>
-              <td className="pl-1.5 sm:pl-2.5"><Star row={b.row} price={b.ltp} /></td>
-              <td className="px-2">
-                <Link to="/stock/$key" params={{ key: b.row.key }} className="block min-w-0" title={`${b.row.name}. ${b.start ? `Live: ${b.start.reasons.join(', ')}.` : b.st.why}`}>
-                  <span className="flex items-center gap-1.5">
-                    <span className="truncate font-semibold group-hover:underline">{b.row.sym}</span>
-                    {b.odds?.verdict === 'BUY_SETUP' && <Chip tone="bull">BUY</Chip>}
-                  </span>
-                  {b.start && <span className="block truncate text-xs text-accent">{b.start.reasons[0]}</span>}
-                </Link>
-              </td>
-              <td className="px-2"><Score score={b.score} close={b.row.score} live={!!b.now} /></td>
-              <td className="px-2 text-right">{rupees(b.ltp)}</td>
-              <td className={cx('px-2 text-right', toneText(b.dayPct))} title={b.projRvol != null ? `Volume ${b.projRvol.toFixed(1)}× normal (projected to a full day)` : undefined}>{sp(b.dayPct, 2)}</td>
-              <td className="px-2 text-right">
-                {b.m.upside != null ? (
-                  <span className="font-semibold text-bull" title={`After ${b.m.n} past signals on this stock (blended with all stocks) the best gain averaged ${sp(b.m.upside, 1)}, typically by session ${b.m.days}. An average, not a promise.`}>{sp(b.m.upside, 1)}</span>
-                ) : <span className="text-muted">—</span>}
-              </td>
-              <td className="px-2 text-right">{b.m.risk != null ? <span className="text-bear">−{b.m.risk.toFixed(1)}%</span> : <span className="text-muted">—</span>}</td>
-              <td className={cx('px-2 text-right', rrTone(b.m.rr))}>{b.m.rr != null ? `${b.m.rr.toFixed(1)}×` : '—'}</td>
-              <td className={cx('pr-4 text-right sm:pr-5', winTone(b.m.win))}>{b.m.win != null ? `${Math.round(b.m.win * 100)}%` : '—'}</td>
-            </tr>
-          ))}
-          {/* Keep the card the same height on every tab. */}
-          {shown.length < Math.min(limit, ROWS) && Array.from({ length: Math.min(limit, ROWS) - shown.length }, (_, i) => (
-            <tr key={`pad${i}`} className={ROW_H} aria-hidden>
-              {i === 0 && shown.length === 0 ? <td colSpan={9} className="text-center text-sm text-muted">{tab === 'starting' ? 'No stock is starting a move right now. This list fills during market hours as trends turn.' : 'Nothing in this list right now.'}</td> : <td colSpan={9} />}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function LiveBoard({ universe, odds, liveOk, asof, open }: { universe: BoardRow[]; odds: Map<string, Odds>; liveOk: boolean; asof: number | null; open: boolean }) {
-  const [tab, setTab] = useState<Tab>('starting');
-  const [more, setMore] = useState(false);
-  const [sort, setSort] = useState<SortState<DeskSort>>({ key: 'tab', dir: 'desc' });
-  const sizes = useMemo(() => sizeTiers(universe.map((b) => b.row)), [universe]);
-  const all = useMemo(() => universe.map((b) => {
-    const o = odds.get(b.row.key);
-    const st = liveStage(b);
-    return { ...b, odds: o, st, start: st.start, rank: relevance({ ...b.row, score: b.score }).total, m: setupMetrics(b.row, { price: b.ltp, stopPct: o?.stopPct }) };
-  }), [universe, odds]);
-  const counts = useMemo(() => Object.fromEntries((Object.keys(TABS) as Tab[]).map((t) => [t, pick(t, all, sizes, open).length])), [all, sizes, open]);
-  const rows = useMemo(() => {
-    const base = pick(tab, all, sizes, open);
-    return sort.key === 'tab' ? base : sortBy(base, (b) => deskValue(b, sort.key), sort.dir);
-  }, [tab, all, sizes, open, sort]);
-  const onSort = (k: DeskSort) => setSort((c) => (c.key === k ? { key: k, dir: c.dir === 'desc' ? 'asc' : 'desc' } : { key: k, dir: 'desc' }));
-  return (
-    <Card className="min-w-0">
-      <div className="mb-3 min-w-0">
-        <h2 className="text-base font-semibold tracking-tight">Top setups</h2>
-        <p className="text-xs text-muted">{TABS[tab].hint}.{asof ? ` Prices ${ago(asof)}.` : ''}{!liveOk && ' Live prices unavailable: last close.'}</p>
-      </div>
-      <div role="tablist" className="mb-2 flex flex-wrap gap-x-1 border-b border-line">
-        {(Object.keys(TABS) as Tab[]).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} onClick={() => { setTab(t); setMore(false); setSort({ key: 'tab', dir: 'desc' }); }}
-            className={cx('-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-semibold outline-none transition-colors', tab === t ? 'border-fg text-fg' : 'border-transparent text-muted hover:text-fg')}>
-            {TABS[t].label} <span className="num text-xs font-normal text-muted">{counts[t]}</span>
-          </button>
-        ))}
-        {tab === 'starting' && <span className="self-center"><Info id="start" /></span>}
-      </div>
-      <BoardTable rows={rows} limit={more ? 40 : ROWS} tab={tab} sort={sort} onSort={onSort} />
-      <div className="mt-3 flex items-center justify-between gap-3 text-xs text-muted">
-        <span>{rows.length} stock{rows.length === 1 ? '' : 's'} · click a column to sort (again to reverse) · Upside and Win come from each stock&apos;s past signals: history, not a promise.</span>
-        {rows.length > ROWS && (
-          <button onClick={() => setMore((m) => !m)} className="shrink-0 rounded-lg border border-line px-3 py-1.5 font-semibold hover:text-fg">
-            {more ? 'Show fewer' : `Show ${Math.min(40, rows.length) - ROWS} more`}
-          </button>
-        )}
-      </div>
-    </Card>
   );
 }
 
@@ -298,7 +130,7 @@ export function Desk() {
   const snap = useSnapshot();
   const market = useMarket();
   const settings = useUI((s) => s.settings);
-  const { watch, universe, live, asof, quoteError } = useBoard();
+  const { watch, universe, live } = useBoard();
   const d = snap.data;
 
   const view = useMemo(() => {
@@ -309,8 +141,7 @@ export function Desk() {
     const alloc = allocate(buys, [], { ...DEFAULT_ALLOC, capital: settings.capital, riskPct: settings.riskPct, maxPositionPct: settings.maxPositionPct });
     const blockers = new Map<string, number>();
     for (const p of d.plans) if (vOf(p) === 'WATCH') for (const g of p.gates) if (g.status !== 'PASS' && g.id !== 'adv') blockers.set(g.label, (blockers.get(g.label) ?? 0) + 1);
-    const edges = new Map<string, Odds>(d.plans.map((p) => [p.key, { verdict: vOf(p), stopPct: p.stopPct }]));
-    return { buys, watchN, alloc, edges, blockers: [...blockers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4) };
+        return { buys, watchN, alloc, blockers: [...blockers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4) };
   }, [d, settings]);
 
   // Freshness of the board = its most recently updated price (one quiet stock must not mark everything stale).
@@ -394,21 +225,20 @@ export function Desk() {
         </Card>
       </div>
 
-      {/* movers + watchlist */}
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_330px]">
-        <LiveBoard universe={universe} odds={view?.edges ?? EMPTY_ODDS} liveOk={!quoteError || !!asof} asof={asof} open={market.open} />
-        <div className="order-first space-y-4 lg:order-none">
-          <Watchlist rows={watch} />
-          <RecentAlerts />
-        </div>
+      {/* watchlist + alerts */}
+      <div className="grid items-start gap-4 md:grid-cols-2">
+        <Watchlist rows={watch} />
+        <RecentAlerts />
       </div>
 
       {/* trade setups */}
-      <section>
-        <div className="mb-3 flex items-end justify-between gap-3">
-          <div><h2 className="text-base font-semibold tracking-tight">Full trade plans</h2><p className="text-xs text-muted">Every stock that passes all entry gates (confirmed trend, trend filter, liquidity, risk, evidence). Stricter than Top buys, with entry, stop and targets.</p></div>
-          {view && <span className="text-xs text-muted">{view.buys.length} buy setup{view.buys.length === 1 ? '' : 's'} · {view.watchN} on watch</span>}
-        </div>
+      <details className="group rounded-xl border border-line bg-surface">
+        <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-4 py-3.5 sm:px-5">
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold tracking-tight">Full trade plans</h2><p className="text-xs text-muted">The strictest screen: every entry gate and the backtest evidence must pass, with entry, stop and two targets. Usually empty. Tap to open.</p></div>
+          {view && <span className="text-xs text-muted">{view.buys.length} plan{view.buys.length === 1 ? '' : 's'} · {view.watchN} on watch</span>}
+        </summary>
+        <div className="border-t border-line p-3 sm:p-4">
         {!view ? (
           <Empty title="Trade plans are being computed">They arrive with the first complete snapshot run.</Empty>
         ) : view.buys.length === 0 ? (
@@ -422,7 +252,8 @@ export function Desk() {
         ) : (
           <div className="grid gap-4 lg:grid-cols-2">{view.buys.slice(0, 10).map((p) => <PlanCard key={p.key} plan={p} evidence={d!.evidence?.pooled} compact />)}</div>
         )}
-      </section>
+        </div>
+      </details>
 
       {view && view.alloc.lines.length > 0 && (
         <Card>

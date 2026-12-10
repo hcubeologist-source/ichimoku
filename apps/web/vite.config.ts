@@ -9,6 +9,8 @@ export default defineConfig({
     tailwind(),
     VitePWA({
       registerType: 'autoUpdate',
+      // Registered by hand in main.tsx so a new deploy reloads the open page at once.
+      injectRegister: false,
       manifest: {
         name: 'Ichimoku Scanner',
         short_name: 'Ichimoku',
@@ -29,6 +31,9 @@ export default defineConfig({
         // Push and notification-click handlers for alerts with the browser closed (public/push-sw.js).
         importScripts: ['push-sw.js'],
         runtimeCaching: [],
+        skipWaiting: true,
+        clientsClaim: true,
+        cleanupOutdatedCaches: true,
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
       },
     }),

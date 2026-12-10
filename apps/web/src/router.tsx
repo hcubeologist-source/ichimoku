@@ -37,11 +37,11 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
     { to: '/settings', label: 'Settings', icon: Icons.settings },
   ] },
 ];
-const MOBILE: NavItem['to'][] = ['/', '/scanner', '/portfolio', '/watchlist', '/alerts'];
+const MOBILE: NavItem['to'][] = ['/', '/scanner', '/fno', '/portfolio'];
 
 const linkCls = 'text-muted hover:bg-surface2 hover:text-fg [&.active]:bg-accent/10 [&.active]:text-fg';
 
-function NavList({ onNavigate }: { onNavigate?: () => void }) {
+function NavList({ onNavigate, large }: { onNavigate?: () => void; large?: boolean }) {
   const admin = useIsAdmin();
   return (
     <nav aria-label="Primary" className="space-y-5">
@@ -50,7 +50,7 @@ function NavList({ onNavigate }: { onNavigate?: () => void }) {
           <div className="label mb-1.5 px-3 !text-[10px]">{g.title}</div>
           <div className="flex flex-col gap-0.5">
             {g.items.filter((n) => !n.admin || admin).map((n) => (
-              <Link key={n.to} to={n.to} onClick={onNavigate} activeOptions={{ exact: n.to === '/' }} className={cx('flex min-h-9 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors', linkCls)}>{n.icon}{n.label}</Link>
+              <Link key={n.to} to={n.to} onClick={onNavigate} activeOptions={{ exact: n.to === '/' }} className={cx('flex items-center gap-3 rounded-lg px-3 font-medium transition-colors', large ? 'min-h-11 text-base' : 'min-h-9 text-sm', linkCls)}>{n.icon}{n.label}</Link>
             ))}
           </div>
         </div>
@@ -168,24 +168,64 @@ function MarketPill() {
   );
 }
 
-function Shell() {
+function ThemeButton() {
   const theme = useUI((s) => s.settings.theme);
   const setSettings = useUI((s) => s.setSettings);
+  return <button type="button" onClick={() => setSettings({ theme: theme === 'dark' ? 'light' : 'dark' })} aria-label="Toggle theme" className="grid size-10 place-items-center rounded-lg text-muted hover:bg-surface2 hover:text-fg">{theme === 'dark' ? Icons.sun : Icons.moon}</button>;
+}
+
+/** Slide-in menu for phones and tablets: every page, the theme, and sign-out. Locks page scroll while open. */
+function Drawer({ onClose }: { onClose: () => void }) {
+  const profile = useSession((s) => s.profile);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    document.addEventListener('keydown', k);
+    return () => document.removeEventListener('keydown', k);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
+      <div className="absolute inset-0 bg-black/70" onClick={onClose} />
+      <div className="relative flex h-full w-[84%] max-w-80 flex-col border-r border-line bg-surface pt-[env(safe-area-inset-top)]">
+        <div className="flex h-14 shrink-0 items-center justify-between border-b border-line px-4">
+          <span className="flex items-center gap-2.5"><img src="/favicon.svg" alt="" className="size-7 rounded-lg" /><span className="font-semibold">Ichimoku Desk</span></span>
+          <button type="button" onClick={onClose} aria-label="Close menu" className="grid size-10 place-items-center rounded-lg text-muted hover:bg-surface2">{Icons.close}</button>
+        </div>
+        <div className="flex-1 overflow-y-auto overscroll-contain px-3 py-4"><NavList onNavigate={onClose} large /></div>
+        <div className="shrink-0 space-y-3 border-t border-line px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+          <div className="flex items-center justify-between">
+            <span className="text-sm text-muted">{profile ? <><b className="font-semibold text-fg">{profile.display_name}</b> · {profile.role === 'admin' ? 'Admin' : 'Member'}</> : 'Theme'}</span>
+            <div className="flex items-center gap-1"><ModeBadge /><ThemeButton /></div>
+          </div>
+          {profile && <button type="button" onClick={async () => { onClose(); await forgetPush(); stopUserSync(true); await signOut(); }} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-line text-sm font-semibold text-bear">{Icons.logout}Sign out</button>}
+          <p className="text-[11px] leading-snug text-muted">Decision support only. You confirm every trade. Not investment advice.</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Shell() {
+  const theme = useUI((s) => s.settings.theme);
   const ready = useSession((s) => s.ready);
   const session = useSession((s) => s.session);
   const [drawer, setDrawer] = useState(false);
   const path = useRouterState({ select: (s) => s.location.pathname });
-  useEffect(() => setDrawer(false), [path]);
+  useEffect(() => {
+    setDrawer(false);
+    // A new page starts at the top (the page scrolls inside #app-scroll, not the window).
+    document.getElementById('app-scroll')?.scrollTo({ top: 0 });
+  }, [path]);
   useEffect(() => {
     document.documentElement.classList.toggle('light', theme === 'light');
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', theme === 'light' ? '#f5f6f8' : '#000000');
   }, [theme]);
-  if (!ready) return <div className="grid min-h-screen place-items-center"><Skeleton className="h-10 w-40" /></div>;
+  if (!ready) return <div className="grid min-h-dvh place-items-center"><Skeleton className="h-10 w-40" /></div>;
   if (!session) return <Login />;
   const all = GROUPS.flatMap((g) => g.items);
+  // The shell is exactly one screen tall: header and the phone's bottom bar never move, only <main> scrolls.
   return (
-    <div className="min-h-screen lg:grid lg:grid-cols-[15rem_1fr]">
-      <aside className="sticky top-0 hidden h-screen flex-col border-r border-line bg-surface lg:flex" aria-label="Sidebar">
+    <div className="flex h-dvh overflow-hidden">
+      <aside className="hidden h-full w-60 shrink-0 flex-col border-r border-line bg-surface lg:flex" aria-label="Sidebar">
         <Link to="/" className="flex h-14 items-center gap-2.5 border-b border-line px-5">
           <img src="/favicon.svg" alt="" className="size-7 rounded-lg" />
           <span className="font-semibold tracking-tight">Ichimoku Desk</span>
@@ -197,42 +237,36 @@ function Shell() {
         </div>
       </aside>
 
-      <div className="flex min-w-0 flex-col pb-16 lg:pb-0">
-        <div className="sticky top-0 z-30 bg-bg/90 backdrop-blur">
-        <header className="flex h-14 items-center gap-3 border-b border-line px-3 sm:px-5">
-          <button type="button" onClick={() => setDrawer(true)} aria-label="Open menu" className="grid size-9 place-items-center rounded-lg text-muted hover:bg-surface2 lg:hidden">{Icons.menu}</button>
-          <Link to="/" className="lg:hidden"><img src="/favicon.svg" alt="Ichimoku Desk" className="size-7 rounded-lg" /></Link>
-          <GlobalSearch />
-          <div className="ml-auto flex items-center gap-1.5">
-            <MarketPill />
-            <button type="button" onClick={() => setSettings({ theme: theme === 'dark' ? 'light' : 'dark' })} aria-label="Toggle theme" className="grid size-9 place-items-center rounded-lg text-muted hover:bg-surface2 hover:text-fg">{theme === 'dark' ? Icons.sun : Icons.moon}</button>
-            <Bell />
-            <UserMenu />
-          </div>
-        </header>
-        <IndexStrip />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="shrink-0 bg-bg pt-[env(safe-area-inset-top)]">
+          <header className="flex h-14 items-center gap-2 border-b border-line px-2 sm:gap-3 sm:px-5">
+            <button type="button" onClick={() => setDrawer(true)} aria-label="Open menu" className="grid size-10 shrink-0 place-items-center rounded-lg text-fg hover:bg-surface2 lg:hidden">{Icons.menu}</button>
+            <GlobalSearch />
+            <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1.5">
+              <MarketPill />
+              <span className="hidden sm:block"><ThemeButton /></span>
+              <Bell />
+              <UserMenu />
+            </div>
+          </header>
+          <IndexStrip />
         </div>
         <ViewAsBanner />
         <ReconnectBanner />
-        <main className="mx-auto w-full max-w-[1400px] flex-1 px-3 py-5 sm:px-6 sm:py-6"><Outlet /></main>
+        <main id="app-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="mx-auto w-full max-w-[1400px] px-3 py-4 sm:px-6 sm:py-6"><Outlet /></div>
+        </main>
         <AlertEngine />
+        <nav aria-label="Primary mobile" className="grid shrink-0 grid-cols-5 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden">
+          {MOBILE.map((to) => {
+            const n = all.find((x) => x.to === to)!;
+            return <Link key={to} to={to} activeOptions={{ exact: to === '/' }} className="flex min-h-14 flex-col items-center justify-center gap-1 text-[11px] font-medium text-muted [&.active]:text-accent">{n.icon}{n.label === 'Paper trades' ? 'Paper' : n.label}</Link>;
+          })}
+          <button type="button" onClick={() => setDrawer(true)} className="flex min-h-14 flex-col items-center justify-center gap-1 text-[11px] font-medium text-muted">{Icons.menu}More</button>
+        </nav>
       </div>
 
-      {drawer && (
-        <div className="fixed inset-0 z-50 bg-black/60 lg:hidden" onMouseDown={(e) => e.target === e.currentTarget && setDrawer(false)}>
-          <div className="h-full w-72 overflow-y-auto border-r border-line bg-surface px-3 py-4">
-            <div className="mb-4 flex items-center gap-2.5 px-2"><img src="/favicon.svg" alt="" className="size-7 rounded-lg" /><span className="font-semibold">Ichimoku Desk</span></div>
-            <NavList onNavigate={() => setDrawer(false)} />
-          </div>
-        </div>
-      )}
-
-      <nav aria-label="Primary mobile" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
-        {MOBILE.map((to) => {
-          const n = all.find((x) => x.to === to)!;
-          return <Link key={to} to={to} activeOptions={{ exact: to === '/' }} className="flex min-h-14 flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-muted [&.active]:text-accent">{n.icon}{n.label === 'Paper trades' ? 'Paper' : n.label}</Link>;
-        })}
-      </nav>
+      {drawer && <Drawer onClose={() => setDrawer(false)} />}
     </div>
   );
 }

@@ -4,7 +4,7 @@
  */
 import { useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { parseTxnCsv, type Book, type CsvTxn, type SnapshotRow, type ValuedPosition } from '@ichimoku/core';
+import { parseTxnCsv, type Book, type CsvTxn, type ValuedPosition } from '@ichimoku/core';
 import { useLiveQuotes, useMarket, useSnapshot } from './data';
 import { rupees } from './format';
 import { matchKey } from './positions';
