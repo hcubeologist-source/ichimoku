@@ -22,7 +22,49 @@ const FILTERS: Record<Filter, { label: string; test: (r: SnapshotRow) => boolean
   near: { label: 'Near Kijun (≤3%)', test: (r) => Math.abs(r.kijunPct) <= 3 },
 };
 
-const SORTS = { best: 'Best setups', score_desc: 'Score: high to low', score_asc: 'Score: low to high' } as const;
+/**
+ * Min/max filters for every column. Values are the row's figures at the last close (the same ones the list is
+ * ordered by); during the session the row shows live figures, which can differ slightly.
+ */
+interface RangeDef { label: string; unit: string; get: (x: Row) => number | null; step: number }
+const RANGES = {
+  score: { label: 'Score (strength, 0-7)', unit: '', get: (x) => Math.abs(displayScore(x.r.score)), step: 1 },
+  price: { label: 'Price', unit: '₹', get: (x) => x.r.close, step: 10 },
+  today: { label: 'Today', unit: '%', get: (x) => (x.r.prevClose ? ((x.r.close - x.r.prevClose) / x.r.prevClose) * 100 : null), step: 0.5 },
+  move: { label: 'Expected move', unit: '%', get: (x) => x.f.upside, step: 0.5 },
+  days: { label: 'Move within (sessions)', unit: 'd', get: (x) => x.f.days, step: 1 },
+  risk: { label: 'Risk to stop', unit: '%', get: (x) => x.f.risk, step: 0.5 },
+  rr: { label: 'Reward : risk', unit: '×', get: (x) => x.f.rr, step: 0.1 },
+  win: { label: 'Win chance', unit: '%', get: (x) => (x.f.win != null ? x.f.win * 100 : null), step: 5 },
+  sample: { label: 'Past signals', unit: '', get: (x) => x.f.n, step: 1 },
+  lot: { label: 'Lot size', unit: 'qty', get: (x) => x.f.lot, step: 25 },
+  value: { label: 'Contract value', unit: '₹', get: (x) => x.f.contractValue, step: 50_000 },
+  riskLot: { label: 'Risk per lot', unit: '₹', get: (x) => x.f.riskPerLot, step: 5_000 },
+  rewardLot: { label: 'Reward per lot', unit: '₹', get: (x) => x.f.rewardPerLot, step: 5_000 },
+  expiry: { label: 'Sessions to expiry', unit: 'd', get: (x) => x.f.sessionsToExpiry, step: 1 },
+  kijun: { label: 'Distance from Kijun', unit: '%', get: (x) => Math.abs(x.r.kijunPct), step: 0.5 },
+  age: { label: 'Signal age', unit: 'd', get: (x) => x.r.age, step: 1 },
+  turnover: { label: 'Daily traded value', unit: '₹ Cr', get: (x) => x.r.turnoverCr, step: 10 },
+} satisfies Record<string, RangeDef>;
+type RangeKey = keyof typeof RANGES;
+type Ranges = Partial<Record<RangeKey, { min?: number; max?: number }>>;
+const inRanges = (x: Row, rg: Ranges) =>
+  (Object.entries(rg) as [RangeKey, { min?: number; max?: number }][]).every(([k, { min, max }]) => {
+    if (min == null && max == null) return true;
+    const v = (RANGES[k] as RangeDef).get(x);
+    if (v == null) return false; // a filter on a value the row does not have excludes it
+    return (min == null || v >= min) && (max == null || v <= max);
+  });
+
+const SORTS = {
+  best: 'Best setups', score_desc: 'Score: high to low', score_asc: 'Score: low to high',
+  rr: 'Reward : risk', win: 'Win chance', move: 'Expected move', risk: 'Lowest risk', riskLot: 'Lowest risk per lot',
+  rewardLot: 'Highest reward per lot', value: 'Smallest contract', expiry: 'Most time to expiry', turnover: 'Most traded',
+} as const;
+/** Column sorts: [metric, direction] (1 = high first). */
+const COLUMN_SORT: Partial<Record<keyof typeof SORTS, [RangeKey, 1 | -1]>> = {
+  rr: ['rr', 1], win: ['win', 1], move: ['move', 1], risk: ['risk', -1], riskLot: ['riskLot', -1], rewardLot: ['rewardLot', 1], value: ['value', -1], expiry: ['expiry', 1], turnover: ['turnover', 1],
+};
 type SortKey = keyof typeof SORTS;
 
 interface Row {
@@ -115,16 +157,18 @@ export function Fno() {
   const [filters, setFilters] = useState<Set<Filter>>(new Set(['confirmed']));
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<SortKey>('best');
+  const [ranges, setRanges] = useState<Ranges>({});
+  const activeRanges = Object.values(ranges).filter((v) => v && (v.min != null || v.max != null)).length;
   const planStops = useMemo(() => new Map((snap.data?.plans ?? []).map((p) => [p.key, p.stopPct])), [snap.data]);
 
   const { rows, counts, total } = useMemo(() => {
     const fo = (snap.data?.rows ?? []).filter((r) => r.fo);
     const withSetup: Row[] = fo.map((r) => ({ r, f: foSetup(r, { planStopPct: planStops.get(r.key) }) })).filter((x): x is Row => !!x.f);
     const q = search.trim().toLowerCase();
-    const pass = (x: Row) => (q ? x.r.sym.toLowerCase().includes(q) || x.r.name.toLowerCase().includes(q) : [...filters].every((k) => FILTERS[k].test(x.r)));
+    const pass = (x: Row) => (q ? x.r.sym.toLowerCase().includes(q) || x.r.name.toLowerCase().includes(q) : [...filters].every((k) => FILTERS[k].test(x.r)) && inRanges(x, ranges));
     const counts = { long: withSetup.filter((x) => x.f.side === 'long' && pass(x)).length, short: withSetup.filter((x) => x.f.side === 'short' && pass(x)).length };
     return { rows: withSetup.filter((x) => (q || x.f.side === side) && pass(x)).sort(order), counts, total: fo.length };
-  }, [snap.data, planStops, side, filters, search]);
+  }, [snap.data, planStops, side, filters, search, ranges]);
 
   const keys = useMemo(() => rows.slice(0, 200).map((x) => x.r.key), [rows]);
   const live = useLiveQuotes(keys, market.tokenValid && !!snap.data);
@@ -133,6 +177,16 @@ export function Fno() {
   // so on the Short tab -7 counts as the highest score.
   const sorted = useMemo(() => {
     if (sort === 'best') return rows;
+    const col = COLUMN_SORT[sort];
+    if (col) {
+      const [k, dir] = col;
+      const v = (x: Row) => (RANGES[k] as RangeDef).get(x);
+      return [...rows].sort((a, b) => {
+        const [x, y] = [v(a), v(b)];
+        if (x == null || y == null) return (x == null ? 1 : 0) - (y == null ? 1 : 0) || order(a, b);
+        return dir * (y - x) || order(a, b);
+      });
+    }
     const shown = (r: SnapshotRow) => toBoardRow(r, qmap.get(r.key), undefined).score;
     const dir = sort === 'score_desc' ? 1 : -1;
     return [...rows]
@@ -193,6 +247,32 @@ export function Fno() {
             </select>
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search F&O stock…" aria-label="Search F&O stocks" className="min-h-10 flex-1 rounded-xl border border-line bg-surface px-3 text-sm sm:max-w-xs" />
           </div>
+
+          <details className="mb-3 rounded-xl border border-line" open={activeRanges > 0 || undefined}>
+            <summary className="flex min-h-10 cursor-pointer items-center gap-2 px-3 text-sm">
+              Column filters{activeRanges > 0 && <span className="rounded-lg bg-fg px-1.5 text-xs text-bg">{activeRanges}</span>}
+              <span className="text-xs text-muted">min / max for every metric</span>
+            </summary>
+            <div className="grid gap-x-4 gap-y-2 border-t border-line p-3 sm:grid-cols-2 lg:grid-cols-3">
+              {(Object.keys(RANGES) as RangeKey[]).map((k) => {
+                const d = RANGES[k] as RangeDef;
+                const cur = ranges[k] ?? {};
+                const set = (which: 'min' | 'max', raw: string) =>
+                  setRanges((r) => ({ ...r, [k]: { ...r[k], [which]: raw.trim() === '' || !Number.isFinite(Number(raw)) ? undefined : Number(raw) } }));
+                return (
+                  <label key={k} className="flex items-center gap-2 text-xs">
+                    <span className="w-36 shrink-0 text-muted">{d.label}{d.unit ? <span className="opacity-70"> ({d.unit})</span> : null}</span>
+                    <input type="number" inputMode="decimal" step={d.step} value={cur.min ?? ''} onChange={(e) => set('min', e.target.value)} placeholder="min" aria-label={`${d.label} minimum`} className="num min-h-9 w-full min-w-0 rounded-lg border border-line bg-surface px-2" />
+                    <input type="number" inputMode="decimal" step={d.step} value={cur.max ?? ''} onChange={(e) => set('max', e.target.value)} placeholder="max" aria-label={`${d.label} maximum`} className="num min-h-9 w-full min-w-0 rounded-lg border border-line bg-surface px-2" />
+                  </label>
+                );
+              })}
+              <div className="flex items-center gap-3 text-xs text-muted sm:col-span-2 lg:col-span-3">
+                <button onClick={() => setRanges({})} disabled={!activeRanges} className="min-h-9 rounded-lg border border-line px-3 text-fg disabled:opacity-40">Clear column filters</button>
+                Filters use last-close figures; rows show live figures during the session. Search ignores filters.
+              </div>
+            </div>
+          </details>
 
           <div className={`hidden gap-x-3 border-b border-line pb-2 pl-12 pr-2 text-[11px] uppercase tracking-wide text-muted sm:grid ${GRID}`}>
             <span>Stock · contract</span><span>Price · today</span><span>Score</span><span>{side === 'short' && !search.trim() ? 'Fall' : 'Move'} · by</span><span>Risk · SL</span><span>Reward</span><span>Win</span><span>Per lot · risk / reward</span><span>Option idea</span>
