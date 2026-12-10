@@ -3,6 +3,7 @@
  * in the "Transactions" sheet format (Date, Stock Name, Symbol, Action, Quantity, Price, Trade Value).
  */
 import { useMemo, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { parseTxnCsv, type Book, type CsvTxn, type SnapshotRow, type ValuedPosition } from '@ichimoku/core';
 import { useLiveQuotes, useMarket, useSnapshot } from './data';
 import { rupees } from './format';
@@ -17,20 +18,40 @@ export interface Picked {
   ex: 'NSE' | 'BSE';
 }
 
-/** Type-ahead over every scanned stock (symbol or name). An unlisted symbol can still be used (no live price). */
+interface Hit { key: string; sym: string; name: string; ex: 'NSE' | 'BSE'; close: number | null; turn: number; code: string }
+
+/** Every NSE and BSE share (public/symbols.json, built by `npm run symbols -w @ichimoku/pipeline`). */
+function useSymbols() {
+  return useQuery({
+    queryKey: ['symbols'],
+    staleTime: Infinity,
+    queryFn: async (): Promise<{ key: string; sym: string; name: string; ex: 'NSE' | 'BSE'; code: string }[]> => {
+      const res = await fetch('/symbols.json');
+      if (!res.ok) throw new Error('symbols');
+      return ((await res.json()) as string[][]).map(([key, sym, name, ex, code]) => ({ key: key!, sym: sym!, name: name!, ex: ex as 'NSE' | 'BSE', code: code ?? '' }));
+    },
+  });
+}
+
+/** Type-ahead over every NSE and BSE stock (symbol, company name or BSE code). An unlisted symbol can still be used (no live price). */
 export function StockPicker({ value, onPick, autoFocus }: { value: Picked | null; onPick: (p: Picked | null) => void; autoFocus?: boolean }) {
   const snap = useSnapshot();
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
   const rows = snap.data?.rows;
+  const symbols = useSymbols();
   const hits = useMemo(() => {
     const s = q.trim().toUpperCase();
-    if (!s || !rows) return [] as SnapshotRow[];
-    const a = rows.filter((r) => r.sym.startsWith(s));
-    const b = rows.filter((r) => !r.sym.startsWith(s) && (r.sym.includes(s) || r.name.toUpperCase().includes(s)));
-    return [...a.sort((x, y) => y.turnoverCr - x.turnoverCr), ...b.sort((x, y) => y.turnoverCr - x.turnoverCr)].slice(0, 8);
-  }, [q, rows]);
+    if (!s) return [] as Hit[];
+    const scanned = new Map((rows ?? []).map((r) => [r.key, r]));
+    const all: Hit[] = (rows ?? []).map((r) => ({ key: r.key, sym: r.sym, name: r.name, ex: r.ex, close: r.close, turn: r.turnoverCr, code: '' }));
+    for (const x of symbols.data ?? []) if (!scanned.has(x.key)) all.push({ ...x, close: null, turn: -1 });
+    const rank = (h: Hit) => (h.sym === s || h.code === s ? 0 : h.sym.startsWith(s) || h.code.startsWith(s) ? 1 : h.name.toUpperCase().startsWith(s) ? 2 : h.sym.includes(s) || h.name.toUpperCase().includes(s) ? 3 : 9);
+    return all.map((h) => [rank(h), h] as const).filter(([r]) => r < 9)
+      .sort((x, y) => x[0] - y[0] || y[1].turn - x[1].turn || (x[1].ex === 'NSE' ? 0 : 1) - (y[1].ex === 'NSE' ? 0 : 1) || x[1].sym.localeCompare(y[1].sym))
+      .slice(0, 10).map(([, h]) => h);
+  }, [q, rows, symbols.data]);
   const choose = (p: Picked) => {
     onPick(p);
     setQ('');
@@ -50,7 +71,7 @@ export function StockPicker({ value, onPick, autoFocus }: { value: Picked | null
       <input
         autoFocus={autoFocus}
         value={q}
-        placeholder="Search symbol or company"
+        placeholder="Search NSE or BSE by symbol, company or BSE code"
         onChange={(e) => { setQ(e.target.value); setOpen(true); setHi(0); }}
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
@@ -73,7 +94,7 @@ export function StockPicker({ value, onPick, autoFocus }: { value: Picked | null
               <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => choose({ key: r.key, sym: r.sym, name: r.name, ex: r.ex })}
                 className={cx('flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm', i === hi ? 'bg-surface2' : 'hover:bg-surface2')}>
                 <span className="min-w-0 truncate"><b>{r.sym}</b> <span className="text-muted">{r.name}</span></span>
-                <span className="num shrink-0 text-xs text-muted">{r.ex} · {rupees(r.close)}</span>
+                <span className="num shrink-0 text-xs text-muted">{r.ex}{r.code ? ` ${r.code}` : ''}{r.close != null && ` · ${rupees(r.close)}`}</span>
               </button>
             </li>
           ))}
@@ -81,7 +102,7 @@ export function StockPicker({ value, onPick, autoFocus }: { value: Picked | null
             <li>
               <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => choose({ key: null, sym: custom, name: custom, ex: /^\d{6}$/.test(custom) ? 'BSE' : 'NSE' })}
                 className={cx('w-full border-t border-line px-3 py-2 text-left text-xs text-muted', hi === hits.length ? 'bg-surface2' : 'hover:bg-surface2')}>
-                Use "{custom}" as entered (not in the scanned list: saved without a live price)
+                Use "{custom}" as entered (not found in the NSE or BSE list: saved without a live price)
               </button>
             </li>
           )}
