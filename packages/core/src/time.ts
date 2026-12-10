@@ -11,6 +11,16 @@ export const isPartialDaily = (lastDate: string, now: number) => {
   return lastDate === istDate(now) && minutes < 15 * 60 + 45;
 };
 
+/**
+ * Completed bars of a candles payload. `partialLast` was set when the candles were fetched; a payload cached during
+ * the session must not have its last bar treated as complete just because the clock has since passed the close.
+ * Both checks apply, so the result is safe for old payloads too.
+ */
+export function completedBars(p: { candles: readonly Candle[]; partialLast?: boolean }, now: number): Candle[] {
+  const c = p.partialLast ? p.candles.slice(0, -1) : p.candles;
+  return dropPartial(c, now);
+}
+
 /** Completed bars only: removes today's in-progress bar so it can never feed a confirmed signal. */
 export function dropPartial(candles: readonly Candle[], now: number): Candle[] {
   const last = candles.at(-1);

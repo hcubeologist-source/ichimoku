@@ -307,6 +307,8 @@ market.get('/candles/:key', async (c) => {
     const r = await withApi(c, (api) => cached(c, 600, async () => {
       const candles = await api.dailyCandles(key, istDate(now - days * 86_400_000), istDate(now), { priority: Priority.SELECTED, maxWaitMs: MAX_WAIT_MS });
       const last = candles.at(-1);
+      // partialLast is judged when the candles are FETCHED and cached with them: a copy fetched mid-session keeps
+      // saying its last bar is unfinished even when it is read after the close. Readers drop it with completedBars.
       return { key, candles, partialLast: !!last && isPartialDaily(last.date, now), asof: now };
     }, undefined, 24 * 3600));
     if (!r) return noCreds(c);

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { DEFAULT_ICHIMOKU, DEFAULT_SIM, backtestProfile, dropPartial, evidenceOf, type Evidence, type Trade } from '@ichimoku/core';
+import { DEFAULT_ICHIMOKU, DEFAULT_SIM, backtestProfile, completedBars, evidenceOf, type Evidence, type Trade } from '@ichimoku/core';
 import { ApiError, ERROR_TEXT } from './api';
 import { candlesQuery, useSnapshot } from './data';
 import { pct } from './format';
@@ -116,7 +116,7 @@ export function Lab() {
         const s = u[next++]!;
         try {
           const d = await qc.fetchQuery(candlesQuery(s.key, 1500));
-          const c = dropPartial(d.candles, Date.now());
+          const c = completedBars(d, Date.now());
           for (const m of modes) for (const t of run(c, p, m)) acc[m].push({ ...t, sym: s.sym });
         } catch (e) {
           failed++;

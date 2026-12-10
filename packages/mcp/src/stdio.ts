@@ -5,7 +5,7 @@
  *
  * stdout carries only protocol messages; logs go to stderr.
  */
-import type { Candle, EventCheck, NewsItem, OptionChain, Quote } from '@ichimoku/core';
+import { completedBars, type Candle, type EventCheck, type NewsItem, type OptionChain, type Quote } from '@ichimoku/core';
 import { handleBody } from './protocol';
 import type { DataSource, Snapshot } from './tools';
 
@@ -50,7 +50,8 @@ const ds: DataSource = {
     return getJson<OptionChain>(`/api/market/chain/${encodeURIComponent(key)}?expiry=${expiry}`);
   },
   async candles(key, days) {
-    return (await getJson<{ candles?: Candle[] }>(`/api/market/candles/${encodeURIComponent(key)}?days=${days}`)).candles ?? [];
+    // Completed bars only, judged when the candles were fetched (see completedBars).
+    return completedBars({ candles: [], ...(await getJson<{ candles?: Candle[]; partialLast?: boolean }>(`/api/market/candles/${encodeURIComponent(key)}?days=${days}`)) }, Date.now());
   },
   async events(key) {
     return getJson<EventCheck>(`/api/market/events/${encodeURIComponent(key)}`);

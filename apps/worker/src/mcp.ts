@@ -5,7 +5,7 @@
  */
 import { Hono } from 'hono';
 import { handleBody, type DataSource, type Snapshot } from '@ichimoku/mcp';
-import type { Candle, EventCheck, NewsItem, OptionChain, Quote } from '@ichimoku/core';
+import { completedBars, type Candle, type EventCheck, type NewsItem, type OptionChain, type Quote } from '@ichimoku/core';
 import type { AppEnv } from './env';
 import { allQuotes, expandAll, market } from './market';
 import { readSnapshot } from './scanner';
@@ -65,7 +65,8 @@ mcp.post('/', async (c) => {
     async candles(key, days) {
       const r = await sub(`/candles/${encodeURIComponent(key)}?days=${days}`);
       if (!r.ok) throw new Error(`candles HTTP ${r.status}`);
-      return ((await r.json()) as { candles?: Candle[] }).candles ?? [];
+      // Completed bars only, judged when the candles were fetched (see completedBars).
+      return completedBars({ candles: [], ...((await r.json()) as { candles?: Candle[]; partialLast?: boolean }) }, Date.now());
     },
     async events(key) {
       const r = await sub(`/events/${encodeURIComponent(key)}`);

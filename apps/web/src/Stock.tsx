@@ -1,6 +1,6 @@
 import { Suspense, lazy, useMemo } from 'react';
 import { Link, useParams } from '@tanstack/react-router';
-import { analyse, displayScore, dropPartial, hasHalfPoint, indicatorPanel, latestSignals, mergeNews, type CrossEvent, type ScoreParts } from '@ichimoku/core';
+import { analyse, completedBars, displayScore, hasHalfPoint, indicatorPanel, latestSignals, mergeNews, type CrossEvent, type ScoreParts } from '@ichimoku/core';
 import { ApiError } from './api';
 import { Change, ErrorBlock, FreshnessBadge, Star } from './components';
 import { toBoardRow } from './board';
@@ -17,8 +17,9 @@ const Chart = lazy(() => import('./Chart'));
 const EVENT = { PRICE_CLOUD: 'Kumo breakout', PRICE_KIJUN: 'Kijun sen cross', TENKAN_KIJUN: 'Tenkan / Kijun cross', CHIKOU_PRICE: 'Chikou span cross', SPAN_AB: 'Senkou span cross' } as const;
 const STRENGTH = { STRONG: 'Strong', NEUTRAL: 'Neutral', WEAK: 'Weak' } as const;
 const LEAN = { BULL: { c: 'text-bull', i: '▲' }, BEAR: { c: 'text-bear', i: '▼' }, NEUTRAL: { c: 'text-muted', i: '■' }, CAUTION: { c: 'text-warn', i: '◐' } } as const;
+const dd = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 const label = (e: CrossEvent) => (e.direction === 'BEAR' && e.kind === 'PRICE_CLOUD' ? 'Kumo breakdown' : EVENT[e.kind]);
-const PARTS: [keyof ScoreParts, string][] = [['cloud', 'Close vs cloud'], ['tenkanKijun', 'Tenkan vs Kijun'], ['spanColour', 'Span A vs B'], ['volume', 'Volume vs 20-day avg'], ['kijunDistance', 'Distance from Kijun']];
+const PARTS: [keyof ScoreParts, string][] = [['cloud', 'Price vs cloud'], ['tenkanKijun', 'Tenkan vs Kijun'], ['spanColour', 'Span A vs B'], ['volume', 'Volume vs 20-day avg'], ['kijunDistance', 'Distance from Kijun']];
 
 export function Stock() {
   const { key } = useParams({ from: '/stock/$key' });
@@ -35,7 +36,7 @@ export function Stock() {
 
   const analysis = useMemo(() => {
     if (!candles.data) return null;
-    const done = dropPartial(candles.data.candles, Date.now());
+    const done = completedBars(candles.data, Date.now());
     return done.length >= 80 ? { done, a: analyse(done), ind: indicatorPanel(done) } : { done, a: null, ind: null };
   }, [candles.data]);
 
@@ -68,6 +69,15 @@ export function Stock() {
   const { a, done, ind } = analysis;
   const headlines = mergeNews(news.data?.news[key] ?? [], plan?.news?.items ?? [], 15);
   const last = a.last!;
+  // One score everywhere: the same rule as the Desk, Scanner, F&O and the MCP (toBoardRow): live from today's
+  // quote while a session after the snapshot exists, else the snapshot's last close. The candles only fill in the
+  // breakdown for the close the headline refers to.
+  const closeState = row ? (a.states.find((st) => st?.date === row.date) ?? null) : null;
+  const sc = board?.now
+    ? { score: board.now.score, parts: board.now.parts, band: board.now.band, cloud: board.now.cloud, kijunPct: board.now.kijunPct, when: market.open ? 'live today, provisional until the 15:30 close' : "today's close, from live prices (daily data refreshes after the evening run)" }
+    : row && closeState
+      ? { score: row.score, parts: closeState.parts, band: row.band, cloud: row.cloud, kijunPct: row.kijunPct, when: `at the ${dd(row.date)} close` }
+      : { score: last.score, parts: last.parts, band: last.band, cloud: last.cloudState, kijunPct: Math.round(last.kijunDistance * 10000) / 100, when: `at the ${dd(last.date)} close` };
   return (
     <div className="space-y-4">
       {Header}
@@ -77,19 +87,23 @@ export function Stock() {
       {candles.data?.partialLast && <p className="text-xs text-muted">Today's in-progress bar is hidden: signals use completed closes only.</p>}
 
       <section aria-labelledby="sc" className="rounded-xl border border-line p-4">
-        <h3 id="sc" className="font-semibold">Ichimoku score: {displayScore(last.score)} / 7{hasHalfPoint(last.score) ? ' (+½ volume)' : ''} · {BAND_LABEL[last.band]}</h3>
-        <p className="text-sm text-muted">{a.confirmedBullish ? '✔ Confirmed bullish (two consecutive closes)' : a.confirmedBearish ? '✖ Confirmed bearish' : '… Not confirmed'}, as of {last.date}</p>
+        <h3 id="sc" className="font-semibold">Ichimoku score: {displayScore(sc.score)} / 7{hasHalfPoint(sc.score) ? ' (+½ volume)' : ''} · {BAND_LABEL[sc.band]}</h3>
+        <p className="text-sm text-muted">
+          {sc.when}
+          {board?.now && row && <> · at the {dd(row.date)} close it was <b className="text-fg">{displayScore(row.score)}</b></>}
+          {' · '}{a.confirmedBullish ? '✔ confirmed bullish on two closes' : a.confirmedBearish ? '✖ confirmed bearish on two closes' : 'not confirmed on two closes'}
+        </p>
         <table className="mt-2 w-full text-sm">
           <tbody>
             {PARTS.map(([k, label]) => (
               <tr key={k} className="border-t border-line">
                 <td className="py-1">{label}</td>
-                <td className={`py-1 text-right ${last.parts[k] > 0 ? 'text-bull' : last.parts[k] < 0 ? 'text-bear' : 'text-muted'}`}>{last.parts[k] > 0 ? '+' : ''}{last.parts[k]}</td>
+                <td className={`py-1 text-right ${sc.parts[k] > 0 ? 'text-bull' : sc.parts[k] < 0 ? 'text-bear' : 'text-muted'}`}>{sc.parts[k] > 0 ? '+' : ''}{sc.parts[k]}</td>
               </tr>
             ))}
           </tbody>
         </table>
-        <p className="mt-2 text-xs text-muted">Price vs the standard (displaced) cloud: {last.cloudState.toLowerCase()} · {last.kijunDistance >= 0 ? '+' : ''}{(last.kijunDistance * 100).toFixed(1)}% from Kijun</p>
+        <p className="mt-2 text-xs text-muted">Price vs the standard (displaced) cloud: {sc.cloud.toLowerCase()} · {sc.kijunPct >= 0 ? '+' : ''}{sc.kijunPct.toFixed(1)}% from Kijun. The same score is shown on the Desk, Scanner, F&amp;O and to AI agents.</p>
       </section>
 
       <section aria-labelledby="sg" className="rounded-xl border border-line p-4">
