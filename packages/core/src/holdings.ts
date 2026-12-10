@@ -310,7 +310,8 @@ function valid(iso: string): string | null {
 
 /** "₹1,212.90", "1212.9", "Rs. 1,212" to 1212.9. */
 export function parseAmount(v: string): number | null {
-  const s = v.replace(/₹|rs\.?|inr/gi, '').replace(/[,\s]/g, '').trim();
+  // Drop currency marks, including a rupee sign mangled to "?" or U+FFFD by a non-UTF-8 export.
+  const s = v.replace(/rs\.?|inr/gi, '').replace(/[^0-9.\-]/g, '');
   if (!s) return null;
   const n = Number(s);
   return Number.isFinite(n) ? n : null;

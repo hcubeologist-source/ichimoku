@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { holdingsOf, parseDate, parseTxnCsv, summarize, txnsToCsv, valueHoldings, xirr, type Txn } from '../src/holdings';
+import { holdingsOf, parseAmount, parseDate, parseTxnCsv, summarize, txnsToCsv, valueHoldings, xirr, type Txn } from '../src/holdings';
 import { healthOf, nextHealth, personalAlerts } from '../src/health';
 import type { BoardRow } from '../src/alerts';
 import type { SnapshotRow } from '../src/snapshot';
@@ -134,5 +134,13 @@ describe('trend health and personal alerts', () => {
     expect(mine.alerts[0]!.action).toMatch(/Exit or cut size/);
     expect(watch.alerts[0]!.action).toMatch(/Do not buy/);
     expect(mine.alerts[0]!.relevance).toBeGreaterThan(watch.alerts[0]!.relevance);
+  });
+});
+
+describe('parseAmount with a mangled rupee sign', () => {
+  it('reads "? 1,785.00" and "�1,785.00"', () => {
+    expect(parseAmount('? 1,785.00')).toBe(1785);
+    expect(parseAmount('�1,785.00')).toBe(1785);
+    expect(parseAmount('? 322.96')).toBe(322.96);
   });
 });
