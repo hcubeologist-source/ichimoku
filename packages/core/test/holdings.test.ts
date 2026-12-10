@@ -1,0 +1,138 @@
+import { describe, expect, it } from 'vitest';
+import { holdingsOf, parseDate, parseTxnCsv, summarize, txnsToCsv, valueHoldings, xirr, type Txn } from '../src/holdings';
+import { healthOf, nextHealth, personalAlerts } from '../src/health';
+import type { BoardRow } from '../src/alerts';
+import type { SnapshotRow } from '../src/snapshot';
+
+const t = (o: Partial<Txn> & Pick<Txn, 'symbol' | 'side' | 'qty' | 'price' | 'date'>): Txn => ({ book: 'real', key: `NSE_EQ|${o.symbol}`, name: o.symbol, ...o });
+
+describe('holdings (average cost, as the investment sheet)', () => {
+  it('books realized P&L on a full sell: Jio 12 @ 1,350.30 sold @ 1,395 = +536.40', () => {
+    const h = holdingsOf([t({ symbol: 'JPL', side: 'buy', qty: 12, price: 1350.3, date: '2026-10-28' }), t({ symbol: 'JPL', side: 'sell', qty: 12, price: 1395, date: '2026-12-09' })]);
+    expect(h).toHaveLength(1);
+    expect(h[0]!.status).toBe('EXITED');
+    expect(h[0]!.realized).toBeCloseTo(536.4, 2);
+    expect(h[0]!.qty).toBe(0);
+  });
+
+  it('handles partial sells and re-buys at average cost', () => {
+    const h = holdingsOf([
+      t({ symbol: 'INFY', side: 'buy', qty: 10, price: 100, date: '2026-01-01' }),
+      t({ symbol: 'INFY', side: 'buy', qty: 10, price: 120, date: '2026-01-02' }),
+      t({ symbol: 'INFY', side: 'sell', qty: 5, price: 130, date: '2026-01-03' }),
+    ])[0]!;
+    expect(h.avg).toBeCloseTo(110);
+    expect(h.qty).toBe(15);
+    expect(h.invested).toBeCloseTo(1650);
+    expect(h.realized).toBeCloseTo(100);
+    expect(h.status).toBe('OPEN');
+  });
+
+  it('flags a sell larger than the holding and ignores the extra', () => {
+    const h = holdingsOf([t({ symbol: 'X', side: 'buy', qty: 5, price: 10, date: '2026-01-01' }), t({ symbol: 'X', side: 'sell', qty: 8, price: 12, date: '2026-01-02' })])[0]!;
+    expect(h.oversold).toBe(true);
+    expect(h.realized).toBeCloseTo(10);
+  });
+
+  it('summary: capital invested is peak money in; cash from sales is what came back', () => {
+    const txns = [
+      t({ symbol: 'A', side: 'buy', qty: 10, price: 100, date: '2026-01-01' }),
+      t({ symbol: 'A', side: 'sell', qty: 10, price: 150, date: '2026-03-01' }),
+      t({ symbol: 'B', side: 'buy', qty: 4, price: 100, date: '2026-03-02' }),
+    ];
+    const v = valueHoldings(holdingsOf(txns, '2026-04-01'), (h) => (h.symbol === 'B' ? { ltp: 110, prevClose: 105 } : null));
+    const s = summarize(txns, v, '2026-04-01');
+    expect(s.capitalInvested).toBe(1000);
+    expect(s.realized).toBe(500);
+    expect(s.unrealized).toBe(40);
+    expect(s.absoluteReturn).toBe(540);
+    expect(s.cashFromSales).toBe(1100);
+    expect(s.currentValue).toBe(440);
+    expect(s.dayPnl).toBe(20);
+    expect(s.xirr).not.toBeNull();
+  });
+
+  it('today P&L of shares bought today starts from the buy price', () => {
+    const v = valueHoldings(holdingsOf([t({ symbol: 'C', side: 'buy', qty: 10, price: 100, date: '2026-05-05' })], '2026-05-05'), () => ({ ltp: 103, prevClose: 90 }));
+    expect(v[0]!.dayPnl).toBe(30);
+  });
+
+  it('xirr of a doubling over one year is about 100%', () => {
+    expect(xirr([{ date: '2025-01-01', amount: -100 }, { date: '2026-01-01', amount: 200 }])).toBeCloseTo(100, 0);
+  });
+});
+
+describe('CSV import (Transactions tab format)', () => {
+  const csv = `Date,Stock Name,Symbol,Action,Quantity,Price (₹),Trade Value (₹)
+21-Sep-2026,National Stock Exchange of India,BOM:544937,Buy,8,"₹1,785.00","₹14,280.00"
+08-Dec-2026,Infosys,NSE:INFY,Buy,5,"₹1,212.90","₹6,064.50"
+09-Dec-2026,Jio Platforms,,Sell,12,1395,
+bad,Trident,TRIDENT,Hold,0,,`;
+  it('parses dates, rupee amounts, exchanges and reports bad rows', () => {
+    const { rows, missing } = parseTxnCsv(csv);
+    expect(missing).toEqual([]);
+    expect(rows[0]).toMatchObject({ date: '2026-09-21', symbol: '544937', exchange: 'BSE', side: 'buy', qty: 8, price: 1785, errors: [] });
+    expect(rows[1]).toMatchObject({ symbol: 'INFY', exchange: 'NSE', price: 1212.9 });
+    expect(rows[2]).toMatchObject({ symbol: '', name: 'Jio Platforms', side: 'sell', errors: [] });
+    expect(rows[3]!.errors.length).toBeGreaterThanOrEqual(3);
+  });
+  it('accepts the sheet without the Symbol column', () => {
+    const { rows } = parseTxnCsv('Date,Stock Name,Action,Quantity,Price (₹),Trade Value (₹)\n08-Dec-2026,Infosys,Buy,5,"₹1,212.90","₹6,064.50"');
+    expect(rows[0]).toMatchObject({ name: 'Infosys', symbol: '', qty: 5 });
+  });
+  it('reports missing columns', () => {
+    expect(parseTxnCsv('Name,Qty\nA,1').missing).toContain('date');
+  });
+  it('round-trips export', () => {
+    const out = txnsToCsv([t({ symbol: 'INFY', name: 'Infosys, Ltd', side: 'buy', qty: 5, price: 1212.9, date: '2026-12-08' })]);
+    const { rows } = parseTxnCsv(out);
+    expect(rows[0]).toMatchObject({ date: '2026-12-08', name: 'Infosys, Ltd', symbol: 'INFY', qty: 5, price: 1212.9, errors: [] });
+  });
+  it('date formats', () => {
+    expect(parseDate('2026-12-08')).toBe('2026-12-08');
+    expect(parseDate('8/12/2026')).toBe('2026-12-08');
+    expect(parseDate('31-Feb-2026')).toBeNull();
+  });
+});
+
+const row = (o: Partial<SnapshotRow> = {}): SnapshotRow => ({
+  key: 'NSE_EQ|X', sym: 'X', name: 'X Ltd', ex: 'NSE', close: 100, date: '2026-12-09', prevClose: 99, score: 7, band: 'STRONG_BULLISH', conf: 1, cloud: 'ABOVE',
+  kijunPct: 3, atrPct: 2, rvol: 1.2, turnoverCr: 50, liq: 'GOOD', age: 5, moveSince: 4, pos52: 80, rank: 70, ...o,
+} as SnapshotRow);
+const board = (r: SnapshotRow, ltp = r.close): BoardRow => ({ row: r, ltp, dayPct: 0, live: true, signalPrice: null, sinceSignal: null, projRvol: null, momentum: 0, sinceAdded: null, now: null, score: r.score } as unknown as BoardRow);
+
+describe('trend health and personal alerts', () => {
+  it('levels', () => {
+    expect(healthOf(board(row())).level).toBe('STRONG');
+    expect(healthOf(board(row({ score: 5 }))).level).toBe('OK');
+    expect(healthOf(board(row({ score: 5 })), { peak: 7 }).level).toBe('WEAK');
+    expect(healthOf(board(row({ kijunPct: -1, score: 6 }))).level).toBe('WEAK');
+    expect(healthOf(board(row({ cloud: 'BELOW', score: 2 }))).level).toBe('EXIT');
+    expect(healthOf(board(row(), 90), { stop: 92 }).level).toBe('EXIT');
+  });
+
+  it('fires once on a drop and needs a close score of 6 to be strong again', () => {
+    const strong = healthOf(board(row()));
+    const a = nextHealth(null, strong, { position: true });
+    expect(a.event).toBeNull();
+    const weak = healthOf(board(row({ score: 4 })), { peak: a.state.peak });
+    const b = nextHealth(a.state, weak, { position: true });
+    expect(b.event).toBe('WEAK');
+    expect(nextHealth(b.state, weak, { position: true }).event).toBeNull();
+    const liveStrongCloseWeak = { ...strong, closeScore: 5 };
+    expect(nextHealth(b.state, liveStrongCloseWeak, { position: true }).state.level).toBe('OK');
+  });
+
+  it('a holding gets an exit alert with an action and high relevance; a watchlist one a lower relevance', () => {
+    const r = row({ cloud: 'BELOW', score: 2, conf: -1 });
+    const [h] = valueHoldings(holdingsOf([t({ symbol: 'X', side: 'buy', qty: 10, price: 120, date: '2026-12-01' })]), () => ({ ltp: 100, prevClose: 101 }));
+    const prev = new Map([[r.key, { level: 'STRONG' as const, peak: 7 }]]);
+    const mine = personalAlerts([{ b: board(r), real: h, watched: false }], prev, Date.parse('2026-12-10T05:00:00Z'));
+    const watch = personalAlerts([{ b: board(r), watched: true }], prev, Date.parse('2026-12-10T05:00:00Z'));
+    expect(mine.alerts[0]!.kind).toBe('exit');
+    expect(mine.alerts[0]!.severity).toBe('critical');
+    expect(mine.alerts[0]!.action).toMatch(/Exit or cut size/);
+    expect(watch.alerts[0]!.action).toMatch(/Do not buy/);
+    expect(mine.alerts[0]!.relevance).toBeGreaterThan(watch.alerts[0]!.relevance);
+  });
+});

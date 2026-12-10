@@ -27,3 +27,5 @@ export * from './deep';
 export * from './fno';
 export * from './momentum';
 export * from './glossary';
+export * from './holdings';
+export * from './health';

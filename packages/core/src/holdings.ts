@@ -1,0 +1,378 @@
+/**
+ * Holdings from dated buys and sells (real investments and paper trades share these rules), the way the owner's
+ * investment sheet computes them:
+ * - Average cost. A buy adds quantity and cost; a sell books (sell price - average cost) x quantity as realized P&L and
+ *   lowers the cost at average cost. Selling everything moves the stock to Exited with its realized P&L; buying it
+ *   again opens a new position on the same row (realized P&L keeps adding up).
+ * - Capital invested = the peak of money put in (buys minus sells, in date order). Cash from sales = that peak minus
+ *   the money still in. Absolute return = unrealized + realized, on capital invested.
+ * Charges (optional) are added to the cost of a buy and taken from the proceeds of a sell.
+ */
+
+export type Book = 'real' | 'paper';
+export type Side = 'buy' | 'sell';
+
+export interface Txn {
+  id?: string;
+  book: Book;
+  /** Instrument key, e.g. NSE_EQ|INE009A01021; null for a stock the app could not match. */
+  key: string | null;
+  symbol: string;
+  name?: string | null;
+  side: Side;
+  qty: number;
+  price: number;
+  /** Trade date, YYYY-MM-DD. */
+  date: string;
+  charges?: number | null;
+  target?: number | null;
+  stop?: number | null;
+  /** Entry order for trades on the same date (epoch ms or ISO). */
+  createdAt?: string | number | null;
+}
+
+export interface Position {
+  book: Book;
+  key: string | null;
+  symbol: string;
+  name: string;
+  qty: number;
+  /** Average cost per share of the open quantity (0 when exited). */
+  avg: number;
+  /** Cost of the open quantity. */
+  invested: number;
+  realized: number;
+  status: 'OPEN' | 'EXITED';
+  /** Date the current open position started (first buy after the last full exit). */
+  openedOn: string | null;
+  lastDate: string;
+  /** Target and stop from the latest buy that set them. */
+  target: number | null;
+  stop: number | null;
+  /** Shares bought today (base for today's P&L is the buy price, not the previous close). */
+  boughtToday: { qty: number; cost: number };
+  /** A sell larger than the shares held at that date (bad data: the extra is ignored). */
+  oversold: boolean;
+  trades: number;
+}
+
+const order = (a: Txn, b: Txn) => a.date.localeCompare(b.date) || String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')) || (a.side === b.side ? 0 : a.side === 'buy' ? -1 : 1);
+const idOf = (t: Pick<Txn, 'book' | 'key' | 'symbol'>) => `${t.book}:${t.key ?? t.symbol.toUpperCase()}`;
+const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
+
+export function holdingsOf(txns: readonly Txn[], today?: string): Position[] {
+  const map = new Map<string, Position>();
+  for (const t of [...txns].sort(order)) {
+    if (!(t.qty > 0) || !(t.price > 0)) continue;
+    const id = idOf(t);
+    let h = map.get(id);
+    if (!h) {
+      h = { book: t.book, key: t.key, symbol: t.symbol, name: t.name ?? t.symbol, qty: 0, avg: 0, invested: 0, realized: 0, status: 'EXITED', openedOn: null, lastDate: t.date, target: null, stop: null, boughtToday: { qty: 0, cost: 0 }, oversold: false, trades: 0 };
+      map.set(id, h);
+    }
+    h.trades++;
+    h.lastDate = t.date;
+    if (t.name) h.name = t.name;
+    const charges = Math.max(0, t.charges ?? 0);
+    if (t.side === 'buy') {
+      if (h.qty === 0) {
+        h.openedOn = t.date;
+        h.target = null;
+        h.stop = null;
+      }
+      h.invested += t.qty * t.price + charges;
+      h.qty += t.qty;
+      if (t.target) h.target = t.target;
+      if (t.stop) h.stop = t.stop;
+      if (today && t.date === today) {
+        h.boughtToday.qty += t.qty;
+        h.boughtToday.cost += t.qty * t.price;
+      }
+    } else {
+      let q = t.qty;
+      if (q > h.qty + 1e-9) {
+        h.oversold = true;
+        q = h.qty;
+      }
+      if (q <= 0) continue;
+      const avg = h.invested / h.qty;
+      h.realized += q * t.price - charges - q * avg;
+      h.invested -= q * avg;
+      h.qty -= q;
+      if (today && t.date === today) h.boughtToday.qty = Math.min(h.boughtToday.qty, h.qty);
+      if (h.qty <= 1e-9) {
+        h.qty = 0;
+        h.invested = 0;
+        h.openedOn = null;
+        h.boughtToday = { qty: 0, cost: 0 };
+      }
+    }
+  }
+  for (const h of map.values()) {
+    h.status = h.qty > 0 ? 'OPEN' : 'EXITED';
+    h.avg = h.qty > 0 ? h.invested / h.qty : 0;
+    h.invested = round(h.invested);
+    h.realized = round(h.realized);
+  }
+  return [...map.values()].sort((a, b) => (a.status === b.status ? a.name.localeCompare(b.name) : a.status === 'OPEN' ? -1 : 1));
+}
+
+export interface PriceOf {
+  ltp: number;
+  prevClose: number | null;
+}
+
+export interface ValuedPosition extends Position {
+  ltp: number | null;
+  value: number | null;
+  unrealized: number | null;
+  unrealizedPct: number | null;
+  dayPnl: number | null;
+  dayPct: number | null;
+  /** Share of the book's current value, 0-100. */
+  weight: number | null;
+}
+
+export function valueHoldings(hs: readonly Position[], price: (h: Position) => PriceOf | null | undefined): ValuedPosition[] {
+  const out = hs.map((h): ValuedPosition => {
+    const p = h.status === 'OPEN' ? price(h) : null;
+    if (!p || !(p.ltp > 0)) return { ...h, ltp: p?.ltp ?? null, value: h.status === 'OPEN' ? null : 0, unrealized: h.status === 'OPEN' ? null : 0, unrealizedPct: null, dayPnl: null, dayPct: null, weight: null };
+    const value = h.qty * p.ltp;
+    const unrealized = value - h.invested;
+    const older = h.qty - h.boughtToday.qty;
+    const dayPnl = p.prevClose ? older * (p.ltp - p.prevClose) + (h.boughtToday.qty * p.ltp - h.boughtToday.cost) : h.boughtToday.qty ? h.boughtToday.qty * p.ltp - h.boughtToday.cost : null;
+    const base = p.prevClose ? older * p.prevClose + h.boughtToday.cost : h.boughtToday.cost;
+    return { ...h, ltp: p.ltp, value: round(value), unrealized: round(unrealized), unrealizedPct: h.invested ? (unrealized / h.invested) * 100 : null, dayPnl: dayPnl == null ? null : round(dayPnl), dayPct: dayPnl != null && base ? (dayPnl / base) * 100 : null, weight: null };
+  });
+  const total = out.reduce((s, h) => s + (h.value ?? 0), 0);
+  for (const h of out) h.weight = total > 0 && h.value != null && h.status === 'OPEN' ? (h.value / total) * 100 : null;
+  return out;
+}
+
+export interface PortfolioSummary {
+  capitalInvested: number;
+  currentValue: number;
+  /** Cost of what is still held. */
+  openCost: number;
+  unrealized: number;
+  unrealizedPct: number | null;
+  realized: number;
+  absoluteReturn: number;
+  absoluteReturnPct: number | null;
+  cashFromSales: number;
+  dayPnl: number;
+  dayPct: number | null;
+  /** XIRR per year, %; null when it cannot be solved or the history is shorter than 30 days. */
+  xirr: number | null;
+  since: string | null;
+  days: number;
+  openCount: number;
+  exitedCount: number;
+  /** Holdings without a live price (value counted at cost). */
+  unpriced: number;
+}
+
+const dayMs = 86_400_000;
+const toTime = (d: string) => Date.parse(`${d}T00:00:00Z`);
+
+/** Annualized internal rate of return of dated cash flows (negative = money in), Newton with bisection fallback. */
+export function xirr(flows: readonly { date: string; amount: number }[]): number | null {
+  if (flows.length < 2 || !flows.some((f) => f.amount > 0) || !flows.some((f) => f.amount < 0)) return null;
+  const t0 = Math.min(...flows.map((f) => toTime(f.date)));
+  const ys = flows.map((f) => ({ y: (toTime(f.date) - t0) / (365 * dayMs), a: f.amount }));
+  const npv = (r: number) => ys.reduce((s, f) => s + f.a / (1 + r) ** f.y, 0);
+  let lo = -0.9999;
+  let hi = 100;
+  if (npv(lo) * npv(hi) > 0) return null;
+  for (let i = 0; i < 200; i++) {
+    const mid = (lo + hi) / 2;
+    if (npv(lo) * npv(mid) <= 0) hi = mid;
+    else lo = mid;
+    if (hi - lo < 1e-7) break;
+  }
+  return ((lo + hi) / 2) * 100;
+}
+
+export function summarize(txns: readonly Txn[], valued: readonly ValuedPosition[], today: string): PortfolioSummary {
+  const sorted = [...txns].filter((t) => t.qty > 0 && t.price > 0).sort(order);
+  let net = 0;
+  let peak = 0;
+  const flows: { date: string; amount: number }[] = [];
+  for (const t of sorted) {
+    const v = t.qty * t.price + (t.side === 'buy' ? 1 : -1) * Math.max(0, t.charges ?? 0);
+    net += t.side === 'buy' ? v : -v;
+    peak = Math.max(peak, net);
+    flows.push({ date: t.date, amount: t.side === 'buy' ? -v : v });
+  }
+  const open = valued.filter((h) => h.status === 'OPEN');
+  const openCost = open.reduce((s, h) => s + h.invested, 0);
+  const currentValue = open.reduce((s, h) => s + (h.value ?? h.invested), 0);
+  const unrealized = open.reduce((s, h) => s + (h.unrealized ?? 0), 0);
+  const realized = valued.reduce((s, h) => s + h.realized, 0);
+  const dayPnl = open.reduce((s, h) => s + (h.dayPnl ?? 0), 0);
+  const dayBase = currentValue - dayPnl;
+  const since = sorted[0]?.date ?? null;
+  const days = since ? Math.max(0, Math.round((toTime(today) - toTime(since)) / dayMs)) : 0;
+  if (currentValue > 0) flows.push({ date: today, amount: currentValue });
+  const abs = unrealized + realized;
+  return {
+    capitalInvested: round(peak),
+    currentValue: round(currentValue),
+    openCost: round(openCost),
+    unrealized: round(unrealized),
+    unrealizedPct: openCost ? (unrealized / openCost) * 100 : null,
+    realized: round(realized),
+    absoluteReturn: round(abs),
+    absoluteReturnPct: peak ? (abs / peak) * 100 : null,
+    cashFromSales: round(Math.max(0, peak - net)),
+    dayPnl: round(dayPnl),
+    dayPct: dayBase > 0 ? (dayPnl / dayBase) * 100 : null,
+    xirr: days >= 30 ? xirr(flows) : null,
+    since,
+    days,
+    openCount: open.length,
+    exitedCount: valued.length - open.length,
+    unpriced: open.filter((h) => h.value == null).length,
+  };
+}
+
+// ---- CSV import ------------------------------------------------------------------------------------------------
+
+export interface CsvTxn {
+  line: number;
+  date: string | null;
+  name: string;
+  /** As written: NSE:INFY, INFY, BOM:544937 or 544937. */
+  symbol: string;
+  exchange: 'NSE' | 'BSE' | null;
+  side: Side | null;
+  qty: number | null;
+  price: number | null;
+  errors: string[];
+}
+
+/** Split CSV text into rows (quotes, escaped quotes, commas and newlines inside quotes). */
+export function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let q = false;
+  const s = text.replace(/^﻿/, '');
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]!;
+    if (q) {
+      if (c === '"') {
+        if (s[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else q = false;
+      } else cell += c;
+    } else if (c === '"') q = true;
+    else if (c === ',' || c === '\t') {
+      row.push(cell);
+      cell = '';
+    } else if (c === '\n' || c === '\r') {
+      if (c === '\r' && s[i + 1] === '\n') i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else cell += c;
+  }
+  if (cell || row.length) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows.filter((r) => r.some((x) => x.trim()));
+}
+
+const MONTHS: Record<string, string> = { jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06', jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12' };
+
+/** 21-Sep-2026, 21 Sep 2026, 2026-09-21, 21/09/2026 or 21-09-2026 to 2026-09-21. */
+export function parseDate(v: string): string | null {
+  const s = v.trim();
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);
+  if (m) return valid(`${m[1]}-${m[2]!.padStart(2, '0')}-${m[3]!.padStart(2, '0')}`);
+  m = /^(\d{1,2})[-\s/]([A-Za-z]{3})[A-Za-z]*[-\s/,]+(\d{2,4})$/.exec(s);
+  if (m) {
+    const mo = MONTHS[m[2]!.toLowerCase()];
+    const y = m[3]!.length === 2 ? `20${m[3]}` : m[3]!;
+    return mo ? valid(`${y}-${mo}-${m[1]!.padStart(2, '0')}`) : null;
+  }
+  m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(s);
+  if (m) return valid(`${m[3]}-${m[2]!.padStart(2, '0')}-${m[1]!.padStart(2, '0')}`);
+  return null;
+}
+function valid(iso: string): string | null {
+  const t = Date.parse(`${iso}T00:00:00Z`);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === iso ? iso : null;
+}
+
+/** "₹1,212.90", "1212.9", "Rs. 1,212" to 1212.9. */
+export function parseAmount(v: string): number | null {
+  const s = v.replace(/₹|rs\.?|inr/gi, '').replace(/[,\s]/g, '').trim();
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+const norm = (h: string) => h.toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z]/g, '');
+const HEAD: Record<string, keyof Omit<CsvTxn, 'line' | 'errors' | 'exchange'> | 'value'> = {
+  date: 'date', tradedate: 'date', stockname: 'name', name: 'name', stock: 'name', company: 'name', symbol: 'symbol', nsesymbol: 'symbol', ticker: 'symbol', code: 'symbol',
+  action: 'side', side: 'side', type: 'side', buysell: 'side', quantity: 'qty', qty: 'qty', shares: 'qty', price: 'price', rate: 'price', tradevalue: 'value', value: 'value', amount: 'value',
+};
+
+/**
+ * Rows of the "Transactions" sheet format: Date, Stock Name, Symbol, Action, Quantity, Price (₹), Trade Value (₹).
+ * Column order does not matter (matched by header); Symbol and Trade Value are optional. Trade value is only checked
+ * against quantity x price.
+ */
+export function parseTxnCsv(text: string): { rows: CsvTxn[]; missing: string[] } {
+  const all = parseCsv(text);
+  if (!all.length) return { rows: [], missing: ['date', 'name', 'side', 'qty', 'price'] };
+  const head = all[0]!.map((h) => HEAD[norm(h)]);
+  const col = (k: string) => head.indexOf(k as never);
+  const missing = ['date', 'side', 'qty', 'price'].filter((k) => col(k) < 0);
+  if (col('name') < 0 && col('symbol') < 0) missing.push('name or symbol');
+  if (missing.length) return { rows: [], missing };
+  const rows = all.slice(1).map((r, i): CsvTxn => {
+    const get = (k: string) => (col(k) >= 0 ? (r[col(k)] ?? '').trim() : '');
+    const errors: string[] = [];
+    const date = parseDate(get('date'));
+    if (!date) errors.push(`date "${get('date')}" not understood`);
+    const sideRaw = get('side').toLowerCase();
+    const side: Side | null = /^(b|buy|bought|purchase)/.test(sideRaw) ? 'buy' : /^(s|sell|sold|sale)/.test(sideRaw) ? 'sell' : null;
+    if (!side) errors.push(`action "${get('side')}" should be Buy or Sell`);
+    const qty = parseAmount(get('qty'));
+    if (!(qty != null && qty > 0)) errors.push('quantity missing');
+    const price = parseAmount(get('price'));
+    if (!(price != null && price > 0)) errors.push('price missing');
+    const value = parseAmount(get('value'));
+    if (value != null && qty && price && Math.abs(value - qty * price) > Math.max(1, value * 0.005)) errors.push(`trade value ${value} differs from quantity x price (${round(qty * price)})`);
+    let symbol = get('symbol').toUpperCase().replace(/\s+/g, '');
+    let exchange: 'NSE' | 'BSE' | null = null;
+    const m = /^(NSE|BSE|BOM)[:_|-](.+)$/.exec(symbol);
+    if (m) {
+      exchange = m[1] === 'NSE' ? 'NSE' : 'BSE';
+      symbol = m[2]!;
+    } else if (/^\d{6}$/.test(symbol)) exchange = 'BSE';
+    else if (symbol) exchange = 'NSE';
+    const name = get('name');
+    if (!name && !symbol) errors.push('stock name or symbol missing');
+    return { line: i + 2, date, name, symbol, exchange, side, qty: qty && qty > 0 ? qty : null, price: price && price > 0 ? price : null, errors };
+  });
+  return { rows, missing: [] };
+}
+
+/** CSV in the import format (round-trips through parseTxnCsv). */
+export function txnsToCsv(txns: readonly Txn[]): string {
+  const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const mon = Object.keys(MONTHS);
+  const d = (iso: string) => `${iso.slice(8, 10)}-${mon[Number(iso.slice(5, 7)) - 1]!.replace(/^./, (c) => c.toUpperCase())}-${iso.slice(0, 4)}`;
+  const lines = ['Date,Stock Name,Symbol,Action,Quantity,Price,Trade Value'];
+  for (const t of [...txns].sort(order)) {
+    const ex = t.key?.startsWith('BSE') ? 'BSE' : 'NSE';
+    lines.push([d(t.date), esc(t.name ?? t.symbol), `${ex}:${t.symbol}`, t.side === 'buy' ? 'Buy' : 'Sell', String(t.qty), t.price.toFixed(2), (t.qty * t.price).toFixed(2)].join(','));
+  }
+  return lines.join('\n');
+}
