@@ -17,6 +17,7 @@ const tone = (n: number | null | undefined) => (n == null || Math.abs(n) < 0.005
 const HEALTH_TONE: Record<HealthLevel, 'bull' | 'muted' | 'warn' | 'bear'> = { STRONG: 'bull', OK: 'muted', WEAK: 'warn', EXIT: 'bear' };
 const HEALTH_TEXT: Record<HealthLevel, string> = { STRONG: 'Strong', OK: 'Holding', WEAK: 'Weakening', EXIT: 'Exit signal' };
 const HEALTH_ORDER: Record<HealthLevel, number> = { EXIT: 0, WEAK: 1, OK: 2, STRONG: 3 };
+const sessionLabel = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 
 type HoldSort = 'name' | 'value' | 'pnl' | 'pnlPct' | 'day' | 'weight' | 'health';
 type View = 'open' | 'exited' | 'ledger';
@@ -92,7 +93,7 @@ export function Book({ book }: { book: BookId }) {
             <Stat label={book === 'real' ? 'Capital invested' : 'Peak capital used'} value={lakhCrore(s.capitalInvested)} sub="Peak money put in" />
             <Stat label="Current value" value={lakhCrore(s.currentValue)} sub={`${s.openCount} open position${s.openCount === 1 ? '' : 's'}${s.unpriced ? `, ${s.unpriced} at cost` : ''}`} />
             <Stat label="Absolute return" value={<span className={tone(s.absoluteReturn)}>{signed(s.absoluteReturn)}</span>} sub={`${pct(s.absoluteReturnPct)} on capital invested`} />
-            <Stat label="Today" value={<span className={tone(s.dayPnl)}>{signed(s.dayPnl)}</span>} sub={`${pct(s.dayPct)} today, incl. today's buys`} />
+            <Stat label="Today" value={<span className={tone(s.dayPnl)}>{signed(s.dayPnl)}</span>} sub={`${pct(s.dayPct)} · ${sessionLabel(v.session)} session`} />
             <Stat label="Unrealized P&L" value={<span className={tone(s.unrealized)}>{signed(s.unrealized)}</span>} sub={`${pct(s.unrealizedPct)} on open cost ${lakhCrore(s.openCost)}`} />
             <Stat label="Realized P&L" value={<span className={tone(s.realized)}>{signed(s.realized)}</span>} sub="Booked on sells (average cost)" />
             <Stat label="Cash from sales" value={lakhCrore(s.cashFromSales)} sub="Sale money not reinvested" />

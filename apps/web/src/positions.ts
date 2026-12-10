@@ -3,7 +3,7 @@
  * Dashboard, Portfolio, Paper trades, Watchlist and the in-tab alerts agree on every number.
  */
 import { useMemo } from 'react';
-import { actionFor, healthOf, holdingsOf, stubRow, summarize, toBoardRow, valueHoldings, type BoardRow, type Book, type Health, type MyStock, type PortfolioSummary, type SnapshotRow, type Txn, type ValuedPosition, type WatchMeta } from '@ichimoku/core';
+import { actionFor, healthOf, holdingsOf, priceView, stubRow, summarize, toBoardRow, valueHoldings, type BoardRow, type Book, type Health, type MyStock, type PortfolioSummary, type SnapshotRow, type Txn, type ValuedPosition, type WatchMeta } from '@ichimoku/core';
 import { useLiveQuotes, useMarket, useSnapshot } from './data';
 import { toTxn, todayIst, useTrades, useWatchRows, type TradeRow } from './userdata';
 import { useOwnerId, useReadOnly } from './supabase';
@@ -32,6 +32,8 @@ export interface BookView {
   txns: Txn[];
   positions: ValuedPosition[];
   summary: PortfolioSummary;
+  /** IST date of the session "today" refers to. */
+  session: string;
   board: Map<string, BoardRow>;
   loading: boolean;
   error: unknown;
@@ -42,16 +44,28 @@ export function useBook(book: Book): BookView {
   const rows = useMemo(() => trades.data ?? [], [trades.data]);
   const today = todayIst();
   const txns = useMemo(() => rows.map(toTxn), [rows]);
-  const base = useMemo(() => holdingsOf(txns, today), [txns, today]);
-  const keys = useMemo(() => [...new Set(base.filter((h) => h.status === 'OPEN' && h.key).map((h) => h.key!))].sort(), [base]);
+  const keys = useMemo(() => [...new Set(holdingsOf(txns, today).filter((h) => h.status === 'OPEN' && h.key).map((h) => h.key!))].sort(), [txns, today]);
   const { map } = useBoardRows(keys);
+  // "Today" means the last trading session the prices belong to (yesterday after the close or before the open), not
+  // the calendar day: trades of that session count as bought/sold "today", and the change is against the session before.
+  const session = useMemo(() => {
+    let d = '';
+    for (const b of map.values()) {
+      const x = b.quote?.session ?? b.row.date;
+      if (x && x > d) d = x;
+    }
+    return d && d <= today ? d : today;
+  }, [map, today]);
+  const base = useMemo(() => holdingsOf(txns, session), [txns, session]);
   const positions = useMemo(() => valueHoldings(base, (h) => {
     const b = h.key ? map.get(h.key) : undefined;
     if (!b || !(b.ltp > 0) || !b.row.date && !b.quote) return null;
-    return { ltp: b.ltp, prevClose: b.quote?.prevClose ?? (b.row.prevClose || null) };
+    // Same previous close as every other screen: the session the price belongs to against the one before it (never
+    // the snapshot's own older pair, which made a stale snapshot report a two-day move as "today").
+    return { ltp: b.ltp, prevClose: priceView(b.row, b.quote).prevClose };
   }), [base, map]);
-  const summary = useMemo(() => summarize(txns, positions, today), [txns, positions, today]);
-  return { rows, txns, positions, summary, board: map, loading: trades.isLoading, error: trades.error };
+  const summary = useMemo(() => summarize(txns, positions, session), [txns, positions, session]);
+  return { rows, txns, positions, summary, session, board: map, loading: trades.isLoading, error: trades.error };
 }
 
 export type StepTone = 'bull' | 'bear' | 'warn' | 'muted';

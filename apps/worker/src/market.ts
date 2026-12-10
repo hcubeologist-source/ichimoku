@@ -171,6 +171,8 @@ async function universeKeys(c: Ctx): Promise<string[]> {
 /** Compact wire format: one array per key [ltp, prevClose, open, high, low, volume]. */
 export interface AllQuotes {
   asof: number;
+  /** IST date of the trading session the prices belong to (see quotesFor). */
+  d?: string;
   keys: string[];
   q: (number | null)[][];
   stale?: boolean;
@@ -194,7 +196,10 @@ export async function allQuotes(c: Ctx): Promise<AllQuotes | null> {
     const r = await withApi(c, (api) => cached(c, 10, async (): Promise<AllQuotes> => {
       const out: Quote[] = [];
       for (let i = 0; i < keys.length; i += 500) out.push(...(await quotesFor(c, api, keys.slice(i, i + 500))).quotes);
-      return { asof: Date.now(), keys: out.map((q) => q.key), q: out.map((q) => [q.ltp, q.prevClose, q.open, q.high, q.low, q.volume]) };
+      const votes = new Map<string, number>();
+      for (const q of out) if (q.session && !q.key.includes('_INDEX|')) votes.set(q.session, (votes.get(q.session) ?? 0) + 1);
+      const d = [...votes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+      return { asof: Date.now(), d, keys: out.map((q) => q.key), q: out.map((q) => [q.ltp, q.prevClose, q.open, q.high, q.low, q.volume]) };
     }, `allquotes:${keys.length}`, 30 * 60));
     if (!r) return null;
     const v = r.value as AllQuotes;
@@ -209,7 +214,7 @@ export async function allQuotes(c: Ctx): Promise<AllQuotes | null> {
 export function expandAll(a: AllQuotes): Quote[] {
   return a.keys.map((key, i) => {
     const [ltp, pc, o, h, l, v] = a.q[i]!;
-    return { key, ltp: ltp!, prevClose: pc ?? null, change: pc ? ltp! - pc : null, changePct: pc ? ((ltp! - pc) / pc) * 100 : null, open: o ?? null, high: h ?? null, low: l ?? null, volume: v ?? null, ts: a.asof, receivedAt: a.asof };
+    return { key, ltp: ltp!, prevClose: pc ?? null, change: pc ? ltp! - pc : null, changePct: pc ? ((ltp! - pc) / pc) * 100 : null, open: o ?? null, high: h ?? null, low: l ?? null, volume: v ?? null, ts: a.asof, receivedAt: a.asof, session: a.d };
   });
 }
 
@@ -295,7 +300,20 @@ async function quotesFor(c: Ctx, api: Api, keys: string[]) {
       ),
     )
     .filter((q): q is Quote => !!q);
-  return { quotes, asof: now, requested: keys.length, returned: quotes.length };
+  // Which trading session these prices are from: the IST date of Upstox's live bar (the most common one across stocks;
+  // indices are excluded, they can carry a different stamp). A price fetched after midnight still belongs to the
+  // session that just closed, so the fetch time is NOT used. Ignored when it is in the future or over a week old.
+  const votes = new Map<string, number>();
+  for (const q of raw) {
+    const t = q.live?.ts;
+    if (!q.key.includes('_INDEX|') && typeof t === 'number' && t > 0) {
+      const d = istDate(t);
+      votes.set(d, (votes.get(d) ?? 0) + 1);
+    }
+  }
+  const top = [...votes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const session = top && top <= istDate(now) && top >= istDate(now - 7 * 86_400_000) ? top : undefined;
+  return { quotes: session ? quotes.map((q) => ({ ...q, session })) : quotes, asof: now, requested: keys.length, returned: quotes.length, session };
 }
 
 market.get('/candles/:key', async (c) => {

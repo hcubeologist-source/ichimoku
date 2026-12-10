@@ -25,6 +25,8 @@ export interface AlertPrefs {
   /** A stock becomes / stops being a BUY SETUP in the daily snapshot. */
   setups: boolean;
   sound: boolean;
+  /** Epoch ms of the last "Clear all": alerts older than this are hidden on every device (synced with the other prefs). */
+  clearedAt?: number;
 }
 export const DEFAULT_ALERTS: AlertPrefs = { browser: false, dayMove: 3, sinceAdded: 5, momentum: 3, momentumOn: true, setups: true, sound: false };
 

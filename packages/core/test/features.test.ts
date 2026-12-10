@@ -162,3 +162,22 @@ describe('cloud mode and signals', () => {
     expect(indicatorPanel(trend.slice(0, 30)).readings).toHaveLength(0);
   });
 });
+
+import { previousClose as prevCloseFor, isNewSession as newSessionFor, priceView as priceViewFor } from '../src';
+describe('which session a price belongs to (stale snapshot after the close)', () => {
+  // Snapshot's last bar is 9 Dec (close 100, previous 98). The 10 Dec session closed at 90; fetched 11 Dec 00:10 IST.
+  const row = { close: 100, prevClose: 98, date: '2026-12-09' };
+  const fetched = Date.UTC(2026, 11, 10, 18, 40); // 11 Dec 00:10 IST
+  it('uses the provider session: 10 Dec price is measured against the 9 Dec close, not the 8 Dec one', () => {
+    expect(prevCloseFor(row, fetched, '2026-12-10')).toBe(100);
+    const q = { key: 'k', ltp: 90, prevClose: null, change: null, changePct: null, open: null, high: null, low: null, volume: null, ts: fetched, receivedAt: fetched, session: '2026-12-10' };
+    expect(priceViewFor(row, q).todayPct).toBeCloseTo(-10, 5);
+    expect(newSessionFor(row, q)).toBe(true);
+  });
+  it('a price from the snapshot\'s own session keeps the snapshot\'s previous close', () => {
+    expect(prevCloseFor(row, fetched, '2026-12-09')).toBe(98);
+  });
+  it('without a session the old clock rule still applies (before 09:15 IST: previous close of the snapshot)', () => {
+    expect(prevCloseFor(row, fetched)).toBe(98);
+  });
+});

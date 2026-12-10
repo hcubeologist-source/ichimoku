@@ -13,7 +13,7 @@ import { useReadOnly, useSession } from './supabase';
 import { SortHead, sortBy, useSort } from './table';
 import { Button, Card, Chip, Dot, Empty, Icons, PageHeader, Tabs, cx, inputCls, type Tone } from './ui';
 import { useNotificationMutations } from './userdata';
-import { useInbox, type InboxItem } from './inbox';
+import { useClearAlerts, useInbox, type InboxItem } from './inbox';
 
 const tone = (n: number | null | undefined) => (n == null || Math.abs(n) < 0.005 ? 'text-muted' : n > 0 ? 'text-bull' : 'text-bear');
 export const HEALTH_TONE: Record<HealthLevel, Tone> = { STRONG: 'bull', OK: 'muted', WEAK: 'warn', EXIT: 'bear' };
@@ -117,6 +117,7 @@ export function AlertsPage() {
   const readOnly = useReadOnly();
   const { markRead, remove } = useNotificationMutations();
   const markLocal = useAlerts((s) => s.markAllRead);
+  const clearAll = useClearAlerts();
   const [sev, setSev] = useState<'all' | InboxItem['severity']>('all');
   const [kind, setKind] = useState('all');
   const [unread, setUnread] = useState(false);
@@ -130,7 +131,10 @@ export function AlertsPage() {
   return (
     <div>
       <PageHeader title="Alerts" sub="Ranked by how much each one matters to you: whether you hold the stock, how big the position is, and how serious the signal is. Each alert carries the ideal next step."
-        actions={!readOnly && unreadN > 0 && <Button onClick={() => { markRead.mutate('all'); markLocal(); }}>{Icons.check} Mark all read</Button>} />
+        actions={!readOnly && items.length > 0 && <>
+          {unreadN > 0 && <Button onClick={() => { markRead.mutate('all'); markLocal(); }}>{Icons.check} Mark all read</Button>}
+          <Button variant="danger" onClick={() => { if (window.confirm('Clear all alerts on every device you are signed in on? Your watchlist and trades are not touched.')) clearAll(); }}>Clear all</Button>
+        </>} />
       <Card className="!p-0">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3 sm:px-5">
           <select value={sev} onChange={(e) => setSev(e.target.value as typeof sev)} className={cx(inputCls, 'h-9 min-h-9 w-36')} aria-label="Severity"><option value="all">All severities</option><option value="critical">Act now</option><option value="warning">Warning</option><option value="positive">Opportunity</option><option value="info">Info</option></select>

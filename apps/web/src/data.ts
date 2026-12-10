@@ -48,6 +48,8 @@ export function useMarket(): MarketState {
 /** Compact all-quotes payload from /api/market/quotes/all: [ltp, prevClose, open, high, low, volume] per key. */
 interface AllQuotesWire {
   asof: number;
+  /** IST date of the trading session the prices belong to. */
+  d?: string;
   keys: string[];
   q: (number | null)[][];
   stale?: boolean;
@@ -58,11 +60,34 @@ interface AllQuotesWire {
  * every 10 s per edge location for everyone). Every page reads from it, so prices agree everywhere, whole lists can be
  * sorted on live numbers, and Upstox sees a few calls a minute instead of one per page and scroll position.
  */
+const QUOTES_CACHE = 'ichimoku-quotes-all';
+/** The last good all-quotes payload survives a reload, so a refused or slow request never flips every price and score back to an older session. */
+function cachedQuotes(): AllQuotesWire | undefined {
+  try {
+    const v = JSON.parse(localStorage.getItem(QUOTES_CACHE) ?? 'null') as AllQuotesWire | null;
+    return v && Array.isArray(v.keys) && Array.isArray(v.q) && Date.now() - v.asof < 4 * 86_400_000 ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function useAllQuotes(enabled = true) {
   const market = useMarket();
   return useQuery({
     queryKey: ['quotes-all'],
-    queryFn: () => api<AllQuotesWire>('/api/market/quotes/all', { timeoutMs: 15_000 }),
+    queryFn: async () => {
+      const w = await api<AllQuotesWire>('/api/market/quotes/all', { timeoutMs: 15_000 });
+      if (!w.stale && w.keys.length) {
+        try {
+          localStorage.setItem(QUOTES_CACHE, JSON.stringify(w));
+        } catch {
+          /* storage full: fine, just no offline copy */
+        }
+      }
+      return w;
+    },
+    initialData: cachedQuotes,
+    initialDataUpdatedAt: () => cachedQuotes()?.asof ?? 0,
     enabled,
     refetchInterval: (query) => {
       const err = query.state.error;
@@ -81,7 +106,7 @@ export function useAllQuotes(enabled = true) {
       a.keys.forEach((key, i) => {
         const [ltp, pc, o, h, l, v] = a.q[i]!;
         if (!(ltp! > 0)) return;
-        m.set(key, { key, ltp: ltp!, prevClose: pc ?? null, change: pc ? ltp! - pc : null, changePct: pc ? ((ltp! - pc) / pc) * 100 : null, open: o ?? null, high: h ?? null, low: l ?? null, volume: v ?? null, ts: a.asof, receivedAt: a.asof });
+        m.set(key, { key, ltp: ltp!, prevClose: pc ?? null, change: pc ? ltp! - pc : null, changePct: pc ? ((ltp! - pc) / pc) * 100 : null, open: o ?? null, high: h ?? null, low: l ?? null, volume: v ?? null, ts: a.asof, receivedAt: a.asof, session: a.d });
       });
       return { map: m, asof: a.asof, stale: !!a.stale };
     },

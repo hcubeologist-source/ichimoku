@@ -172,12 +172,17 @@ export function Desk() {
   const sessionDate = new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
   const signalDate = d!.rows[0]?.date ? new Date(d!.rows[0].date + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '—';
 
+  // The session the scores belong to: the newest session of any live price once it is past the snapshot's bar, else the snapshot's.
+  const liveSession = universe.reduce((m, b) => (b.now && b.quote?.session && b.quote.session > m ? b.quote.session : m), '');
+  const scoreDate = new Date(`${liveSession || d!.rows[0]?.date || ''}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+
   return (
     <div className="space-y-5">
       {/* header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Dashboard</h1>
+          <p className="text-sm text-muted sm:hidden">{market.open ? 'Live' : 'Scores as of'} {scoreDate}{!market.open && universe.some((b) => b.now) ? ' close (provisional)' : ' close'}</p>
           <p className="hidden text-sm text-muted sm:block">
             {sessionDate} · {market.known ? (market.open ? <span className="text-bull">market open</span> : 'market closed') : 'checking market…'} · {market.open ? <>Ichimoku scores <span className="text-bull">live</span> (provisional, confirmed at close) · last confirmed {signalDate}</> : universe.some((b) => b.now) ? <>Scores use today's finished session (provisional until the 17:00 daily update); last confirmed close {signalDate}</> : <>Ichimoku signals from the {signalDate} close</>}
           </p>

@@ -30,8 +30,8 @@ export function sessionFraction(ts: number): number {
 }
 
 /** True when the quote belongs to a later session than the snapshot's last completed bar. */
-export const isNewSession = (row: Pick<SnapshotRow, 'date'>, q: Pick<Quote, 'ts'> | undefined): q is Quote =>
-  !!q && !!row.date && istDate(q.ts) > row.date;
+export const isNewSession = (row: Pick<SnapshotRow, 'date'>, q: Pick<Quote, 'ts' | 'session'> | undefined): q is Quote =>
+  !!q && !!row.date && (q.session ?? istDate(q.ts)) > row.date;
 
 export interface PriceView {
   price: number;

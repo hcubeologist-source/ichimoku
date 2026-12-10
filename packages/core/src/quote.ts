@@ -27,6 +27,12 @@ export interface Quote {
   volume: number | null;
   ts: number;
   receivedAt: number;
+  /**
+   * IST date (YYYY-MM-DD) of the trading session this price belongs to, when the data provider says so (the date of
+   * its live bar). `ts` is only when the price was FETCHED, so a quote fetched at midnight after the close still
+   * belongs to the session that just ended. Absent for websocket ticks (their ts is the trade time).
+   */
+  session?: string;
 }
 
 const ok = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0;
@@ -99,21 +105,27 @@ export const isMarketOpenStatus = (s: string | undefined) => s === 'NORMAL_OPEN'
  * holds the last completed session: if the quote is from a later IST day, that close IS the previous close; if it is
  * from the same day (after the close, snapshot already updated), the row's own previous close is.
  */
-export function previousClose(row: { close: number; prevClose: number; date: string }, quoteTs: number): number | null {
-  // A new session exists only once the market has opened on a weekday after the snapshot's date: before 09:15 IST
-  // or at a weekend the quote still belongs to the snapshot's session, so its own move is the day change.
-  const ist = new Date(quoteTs + 5.5 * 3_600_000);
-  const d = ist.toISOString().slice(0, 10);
-  const weekday = ist.getUTCDay() >= 1 && ist.getUTCDay() <= 5;
-  const opened = ist.getUTCHours() * 60 + ist.getUTCMinutes() >= 9 * 60 + 15;
-  const v = d > row.date && weekday && opened ? row.close : row.prevClose;
+export function previousClose(row: { close: number; prevClose: number; date: string }, quoteTs: number, session?: string): number | null {
+  let v: number;
+  if (session) {
+    // The provider told us which session the price is from: later than the snapshot's last bar means that bar IS the
+    // previous close; the same session means the snapshot already holds it, so its own previous close applies.
+    v = session > row.date ? row.close : row.prevClose;
+  } else {
+    // No session given: a new session exists only once the market has opened on a weekday after the snapshot's date.
+    const ist = new Date(quoteTs + 5.5 * 3_600_000);
+    const d = ist.toISOString().slice(0, 10);
+    const weekday = ist.getUTCDay() >= 1 && ist.getUTCDay() <= 5;
+    const opened = ist.getUTCHours() * 60 + ist.getUTCMinutes() >= 9 * 60 + 15;
+    v = d > row.date && weekday && opened ? row.close : row.prevClose;
+  }
   return Number.isFinite(v) && v > 0 ? v : null;
 }
 
 /** Fill a missing prevClose from the snapshot and recompute change / changePct. Never overrides a feed value. */
 export function withPrevClose(q: Quote, row: { close: number; prevClose: number; date: string } | undefined): Quote {
   if (q.prevClose || !row) return q;
-  const pc = previousClose(row, q.ts);
+  const pc = previousClose(row, q.ts, q.session);
   if (!pc) return q;
   return { ...q, prevClose: pc, change: q.ltp - pc, changePct: ((q.ltp - pc) / pc) * 100 };
 }

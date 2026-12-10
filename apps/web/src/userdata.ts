@@ -134,6 +134,12 @@ export function useNotifications() {
     queryFn: async () => {
       const { data, error } = await sb.from('notifications').select('*').eq('user_id', owner!).order('created_at', { ascending: false }).limit(300);
       if (error) throw error;
+      // Another device may have pressed "Clear all": pick up its time (own account only; View as stays as it is).
+      if (owner === useSession.getState().session?.user.id) {
+        const p = await sb.from('alert_prefs').select('prefs').eq('user_id', owner!).maybeSingle();
+        const at = Number((p.data?.prefs as { clearedAt?: number } | undefined)?.clearedAt) || 0;
+        if (at > (useUI.getState().alertPrefs.clearedAt ?? 0)) useUI.setState((s) => ({ alertPrefs: { ...s.alertPrefs, clearedAt: at } }));
+      }
       return data as NotificationRow[];
     },
   });
