@@ -28,7 +28,7 @@ Cloudflare Pages (Production, type Secret): `UPSTOX_ANALYTICS_TOKEN`, `INGEST_SE
 Key verified Upstox facts: Analytics Token is read-only, 1 year, no static IP, enough for all market data; OAuth token expires 03:30 IST daily; feed authorize URL is single-use; quote responses are keyed `SEGMENT:SYMBOL` (use `instrument_token`); history limit 2,000 requests per 30 min.
 
 ## Status by phase
-1. Skeleton, CI: done. 2. Core indicators + Ichimoku: done (**pandas-ta golden fixtures not done**). 3. Upstox integration: done, incl. the browser websocket (`apps/web/src/live.ts`, hand-rolled protobuf decoder `packages/core/src/feed.ts`, **verified against the real Upstox V3 feed on 2026-12-07**: market_info + snapshot decode correctly). 4. Pipeline, scanner, chart, stock page: done; a partial live snapshot exists (1,889 rows, no plans yet). 5. Backtester, regime, Trade Plan, allocation, Desk: done. 6. News/events/alerts: done. **News now comes from the Upstox News API** (`GET /v2/news`, 30 keys/call, last 7 days; launched Apr 2026): pipeline reads every plan candidate + the 60 most traded stocks in batches (`fetchUpstoxNews`), Google News RSS stays as a per-stock fallback/union for stocks passing every other gate; payload carries a `news` feed; worker `/api/market/news?keys=` (<=30, 10-min edge cache) serves live news. **News page is market-wide** (2026-12-07): one personal batch (watchlist + paper + setups) plus the 60 most traded and 60 strongest bullish stocks in 30-key batches (~116 stocks, 4 calls, shared edge cache). Every item gets expected impact (Bullish/Bearish/Neutral, mild/moderate/strong) and relevance (high/medium/low, 0-100) from the transparent keyword model `core/newsimpact.ts` (cues shown on each item; a reading guide, not a prediction), plus a per-stock news pulse. Day change: `core/quote.ts withPrevClose` fills a missing feed prev close from the snapshot (new session only on a weekday after 09:15 IST); `<Change>` in `components.tsx` shows amount + percent on Scanner, Stock, Desk watchlist/indices and Paper cards. 7. Paper trading (no live orders, by owner's decision): done. `core/paper.ts` (same rules as the backtest: trigger fill, ceiling cancel, 3-session expiry, stop-first, half at T1 then stop to cost, T2, time stop, slippage + charges), Paper page (`Portfolio.tsx`: live MTM, auto-evaluation against daily candles, journal notes, CSV export, JSON backup/restore; stored in localStorage only). Lab page (`Lab.tsx`): browser backtests over a basket with adjustable rules and a standard-vs-same-day cloud comparison. News page. Stock page: latest-signal table with Strong/Neutral/Weak strength, supporting indicators (`core/signals.ts`), live news. Desk: "Best odds" (`core/edge.ts`: stock hit-rate shrunk toward pooled, K=20). Scanner: Fresh / Volume surge / Near Kijun filters. 8. Gateway / live ordering: **not wanted for now** (owner, 2026-12-07). 9. Perf/a11y/security pass: partly (375/1440 spot-checked on Desk, Stock, Lab, Paper).
+1. Skeleton, CI: done. 2. Core indicators + Ichimoku: done (**pandas-ta golden fixtures not done**). 3. Upstox integration: done, incl. the browser websocket (`apps/web/src/live.ts`, hand-rolled protobuf decoder `packages/core/src/feed.ts`, **verified against the real Upstox V3 feed on 2026-12-07**: market_info + snapshot decode correctly). 4. Pipeline, scanner, chart, stock page: done; a partial live snapshot exists (1,889 rows, no plans yet). 5. Backtester, regime, Trade Plan, allocation, Desk: done. 6. News/events/alerts: done. **News now comes from the Upstox News API** (`GET /v2/news`, 30 keys/call, last 7 days; launched Apr 2026): pipeline reads every plan candidate + the 60 most traded stocks in batches (`fetchUpstoxNews`), Google News RSS stays as a per-stock fallback/union for stocks passing every other gate; payload carries a `news` feed; worker `/api/market/news?keys=` (<=30, 10-min edge cache) serves live news. **News page is market-wide** (2026-12-07): one personal batch (watchlist + paper + setups) plus the 60 most traded and 60 strongest bullish stocks in 30-key batches (~116 stocks, 4 calls, shared edge cache). Every item gets expected impact (Bullish/Bearish/Neutral, mild/moderate/strong) and relevance (high/medium/low, 0-100) from the transparent keyword model `core/newsimpact.ts` (cues shown on each item; a reading guide, not a prediction), plus a per-stock news pulse. Day change: `core/quote.ts withPrevClose` fills a missing feed prev close from the snapshot (new session only on a weekday after 09:15 IST); `<Change>` in `components.tsx` shows amount + percent on Scanner, Stock, Desk watchlist/indices and Paper cards. 7. Paper trading (no live orders, by owner's decision): done. `core/paper.ts` (same rules as the backtest: trigger fill, ceiling cancel, 3-session expiry, stop-first, half at T1 then stop to cost, T2, time stop, slippage + charges), The localStorage Paper page and Lab were removed on 2026-12-10; paper trades now live in Supabase (see Accounts section). News page. Stock page: latest-signal table with Strong/Neutral/Weak strength, supporting indicators (`core/signals.ts`), live news. Desk: "Best odds" (`core/edge.ts`: stock hit-rate shrunk toward pooled, K=20). Scanner: Fresh / Volume surge / Near Kijun filters. 8. Gateway / live ordering: **not wanted for now** (owner, 2026-12-07). 9. Perf/a11y/security pass: partly (375/1440 spot-checked on Desk, Stock, Lab, Paper).
 
 **Cloud definition changed (2026-12-07):** price-vs-cloud now uses the standard displaced cloud (`IchimokuConfig.cloudMode = 'displaced'`, spans from 26 bars ago, as drawn on the chart and on ichimokutrader.com). Previously the same-session cloud was used, which made old trends look like fresh 2-session setups (DRREDDY: "started 3 Dec" vs Kumo breakout 26 Oct). Span colour still uses today's spans (future cloud). Tenkan/Kijun cross still requires strictly above (other sites count a tie). **Lab finding on the 25 most traded stocks, ~4 years:** the raw signal has slightly negative net expectancy under both definitions (standard -0.20%/trade, same-day -0.13%; with a 3.5% stop cap -0.29% vs -0.19%). Differences are within noise; the evidence gate will keep most plans at WATCH until filters with real edge are found. Re-check on the full universe after a complete pipeline run.
 
@@ -87,8 +87,67 @@ Key verified Upstox facts: Analytics Token is read-only, 1 year, no static IP, e
 - New tools: `top_buys` (confirmed, liquid, not extended, health STRONG/OK, R:R >= 1; ranked by win x R:R then `bestSetupOrder`; entry zone, stop, target, reason), `portfolio_review` (holdings or transactions through core `holdingsOf` / `valueHoldings` / `summarize`; per position `healthOf` + `actionFor` + Kijun trail / `stopOf`; action first), `trend_health`. `discuss_opportunities` and INSTRUCTIONS point at them. Tests in `packages/mcp/test` (fixture and consistency against the web functions).
 - Connector logo: `serverInfo` now has `icons` (absolute URLs from the request origin), `websiteUrl`, `description`; protocol `2025-11-25` accepted (older versions still negotiate). `apps/web/public/favicon.ico` (PNG-in-ICO, `npm run gen:favicon`). `GET /api/mcp` returns HTML/JSON with icon links (405 only for `Accept: text/event-stream`). **Unverified:** whether Claude's connector UI reads `serverInfo.icons` or a domain favicon service; if the cube stays after deploy, remove and re-add the connector (docs/MCP.md).
 
+## Accounts on Supabase, per-person books, new UI (2026-12-10)
+
+**Supabase project.** "Ichimoku Scanner", ref `rqdpsnheptkbuixddcgx`, region ap-south-1, URL `https://rqdpsnheptkbuixddcgx.supabase.co`.
+- The publishable key is in `apps/web/src/supabase.ts`; it can be overridden with `VITE_SUPABASE_URL` / `VITE_SUPABASE_PUBLISHABLE_KEY`.
+- Market data stays on Cloudflare (D1 + worker). Only per-person data lives in Supabase.
+- Design notes: `docs/ACCOUNTS-PLAN.md`.
+
+**Schema.** File `supabase/migrations/20261210120000_accounts.sql`; it is applied to the live database.
+- Tables: `profiles`, `watchlist`, `trades`, `alert_prefs`, `push_subs`, `alert_state`, `notifications`, `roster`.
+  - `trades` has `book` real/paper, one row per buy or sell.
+  - `roster` holds the 3 known people, is readable by the service role only, and pre-fills the People page.
+- RLS is on everywhere. Owners have full access to their own rows. `app.is_admin()` (security definer, private `app` schema) gives the admin read access to all rows.
+- Default grants were revoked and re-granted explicitly. On `notifications`, people can only update `read_at` (column grant) and delete their own rows.
+- Sign-up is closed in the `on_auth_user_created` trigger. It raises unless the user was made by the admin function (`app_metadata.display_name`), or the email is on the roster and confirmed (a dashboard "Add user" with Auto Confirm).
+
+**Edge functions** (both `verify_jwt=false`; they check auth themselves; redeploy with the Supabase MCP `deploy_edge_function` or `supabase functions deploy <name> --no-verify-jwt`):
+- `login`: GET lists active names. POST `{id, password}` looks up the email server side and returns the session. Emails never reach the browser.
+- `admin-users` (v2): list, create, update (rename, role, password, active). Deactivating bans the user. Admin only.
+
+**Web.**
+- `supabase.ts`: session store, sign-in by name, View as.
+- `userdata.ts`:
+  - trades and notifications queries
+  - watchlist and alert prefs synced to Supabase; the store is a local cache
+  - one-time import of the old local watchlist and paper trades
+- `positions.ts`:
+  - `useBook` (holdings via core `holdingsOf` / `valueHoldings` / `summarize`)
+  - `useMyStocks` (watchlist plus open positions, with `healthOf` and the next step)
+- `trade.tsx`: StockPicker, TradeDialog (live or manual price, partial and full sells), ImportDialog (CSV in the sheet's Transactions format with a Symbol column; auto-match and per-row fix).
+- Pages:
+  - `Book.tsx`: Portfolio and Paper trades.
+  - `MyLists.tsx`: Watchlist and the Alerts inbox (relevance, next step, filters).
+  - `People.tsx`: admin.
+  - `Login.tsx`.
+  - `Overview.tsx`: Dashboard top with portfolio KPIs, **Top buys now** (same rules as MCP `top_buys`) and Needs attention.
+- `router.tsx`: auth gate, grouped sidebar, user menu, View as banner. Route pages are lazy, so the initial JS is about 196 KB gzip.
+- Lab and the old localStorage paper engine are removed. Emoji and decorative glyphs are removed; sort arrows stay.
+
+**Core.**
+- `holdings.ts`: average cost like the sheet, peak-capital invested, XIRR, CSV parse/export.
+- `health.ts`: STRONG / OK / WEAK / EXIT with hysteresis, `personalAlerts` with relevance 0-100, `actionFor`.
+
+**Alert job.** `packages/pipeline/src/alerts.ts` reads people, holdings, watchlists, prefs and push_subs from Supabase over PostgREST. It writes `notifications` (deduped per kind, key and IST day) and pushes only newly inserted rows. It needs the GitHub secret `SUPABASE_SECRET_KEY`.
+- The old "new BUY SETUP" server alerts are gone; trend-health alerts replace them. The browser still shows setup changes while open.
+- A deleted notification can fire again the same day.
+
+**Owner to-do.**
+1. Push.
+2. Create the admin login in the dashboard (SETUP.md, Accounts).
+3. Turn off "Allow new users to sign up".
+4. Add `SUPABASE_SECRET_KEY` to GitHub secrets.
+5. Create Aveek's and Tanay's accounts from People.
+
+**Not verified.**
+- Pages behind sign-in were type-checked and built, but not clicked through in a browser, because no account existed yet. The sign-in screen was checked against the live `login` function.
+- The alert job's PostgREST calls were tested against a fake, not the live project.
+
+**Advisor note.** `public.rls_auto_enable()` (created by Supabase, not this repo) is a security-definer function executable by anon and authenticated. Review it in the dashboard if you do not use it.
+
 ## Immediate next steps
-1. Owner pushes latest commits; Pages redeploys.
+1. Owner pushes latest commits; Pages redeploys. Then do the Supabase owner to-do above.
 2. Owner runs Actions > Daily snapshot. Verify the pipeline against real data. Things to confirm and fix from logs: does batch quote `live_ohlc` hold the final daily bar after close (top-up path), are Upstox candles already split-adjusted (log lines `SYMBOL: gaps ... applied= skipped=`), ingest returns ok, `/api/health` `snapshotAsOf` set.
 3. Deploy so `/api/market/news` exists (the live site 404s it until then), then check the Actions log lines `upstox news: N/M stocks read` and `intel lookups: N`. If Upstox rejects the Analytics Token for /v2/news, the pipeline falls back to Google News per stock and the UI says "live news unavailable".
 4. Visually review the redesigned UI (Desk, Scanner, Stock, Settings) at 375 and 1440 px once a real snapshot exists. Check the Actions log line `intel lookups: N` and that plans show headlines. Then 7 portfolio/journal/paper trading, 8 gateway (flagged off), 9 perf/a11y/security. Also open: sector strength, Lab UI, pandas-ta fixtures, browser websocket.
@@ -106,4 +165,4 @@ Key verified Upstox facts: Analytics Token is read-only, 1 year, no static IP, e
 `.claude/launch.json` config `web-live-api` runs Vite with `API_PROXY=https://ichimoku.hcubist.com` (vite.config reads `API_PROXY`), so the local UI shows real snapshot/candles/quotes without local secrets.
 
 ## Commands
-`npm run check` (typecheck, lint, tests, build) then `node tools/check-bundle-size.mjs` (initial JS budget 200 KB gzip, currently about 122). Local Pages run: `npx wrangler pages dev apps/web/dist --port 8788 --d1 DB=<id>`.
+`npm run check` (typecheck, lint, tests, build) then `node tools/check-bundle-size.mjs` (initial JS budget 200 KB gzip, currently about 196 with Supabase; route pages are lazy). Local Pages run: `npx wrangler pages dev apps/web/dist --port 8788 --d1 DB=<id>`.
