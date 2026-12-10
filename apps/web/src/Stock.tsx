@@ -16,7 +16,7 @@ const Chart = lazy(() => import('./Chart'));
 
 const EVENT = { PRICE_CLOUD: 'Kumo breakout', PRICE_KIJUN: 'Kijun sen cross', TENKAN_KIJUN: 'Tenkan / Kijun cross', CHIKOU_PRICE: 'Chikou span cross', SPAN_AB: 'Senkou span cross' } as const;
 const STRENGTH = { STRONG: 'Strong', NEUTRAL: 'Neutral', WEAK: 'Weak' } as const;
-const LEAN = { BULL: { c: 'text-bull', i: '▲' }, BEAR: { c: 'text-bear', i: '▼' }, NEUTRAL: { c: 'text-muted', i: '■' }, CAUTION: { c: 'text-warn', i: '◐' } } as const;
+const LEAN = { BULL: { c: 'text-bull', i: '' }, BEAR: { c: 'text-bear', i: '' }, NEUTRAL: { c: 'text-muted', i: '' }, CAUTION: { c: 'text-warn', i: '' } } as const;
 const dd = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 const label = (e: CrossEvent) => (e.direction === 'BEAR' && e.kind === 'PRICE_CLOUD' ? 'Kumo breakdown' : EVENT[e.kind]);
 const PARTS: [keyof ScoreParts, string][] = [['cloud', 'Price vs cloud'], ['tenkanKijun', 'Tenkan vs Kijun'], ['spanColour', 'Span A vs B'], ['volume', 'Volume vs 20-day avg'], ['kijunDistance', 'Distance from Kijun']];
@@ -42,7 +42,7 @@ export function Stock() {
 
   const Header = (
     <div className="mb-3">
-      <Link to="/scanner" className="text-sm text-muted underline">← Scanner</Link>
+      <Link to="/scanner" className="text-sm text-muted underline">Back to Scanner</Link>
       <div className="mt-1 flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">{row?.sym ?? watchMeta?.sym ?? key.split('|')[1]}</h1>
         <Star row={row ?? { key, sym: watchMeta?.sym ?? key.split('|')[1] ?? key }} price={quote?.ltp ?? row?.close} />
@@ -91,7 +91,7 @@ export function Stock() {
         <p className="text-sm text-muted">
           {sc.when}
           {board?.now && row && <> · at the {dd(row.date)} close it was <b className="text-fg">{displayScore(row.score)}</b></>}
-          {' · '}{a.confirmedBullish ? '✔ confirmed bullish on two closes' : a.confirmedBearish ? '✖ confirmed bearish on two closes' : 'not confirmed on two closes'}
+          {' · '}{a.confirmedBullish ? 'confirmed bullish on two closes' : a.confirmedBearish ? 'confirmed bearish on two closes' : 'not confirmed on two closes'}
         </p>
         <table className="mt-2 w-full text-sm">
           <tbody>
@@ -117,7 +117,7 @@ export function Stock() {
                 <tr key={e.kind} className="border-t border-line">
                   <td className="py-1.5">{e.date}</td>
                   <td>{e.close.toFixed(2)}</td>
-                  <td><Chip tone={e.direction === 'BULL' ? 'bull' : 'bear'}>{e.direction === 'BULL' ? '▲ Bull' : '▼ Bear'}</Chip></td>
+                  <td><Chip tone={e.direction === 'BULL' ? 'bull' : 'bear'}>{e.direction === 'BULL' ? 'Bull' : 'Bear'}</Chip></td>
                   <td>{label(e)}</td>
                   <td className={e.strength === 'STRONG' ? 'font-semibold' : 'text-muted'}>{e.strength ? STRENGTH[e.strength] : ''}</td>
                 </tr>
@@ -139,7 +139,7 @@ export function Stock() {
             {[...a.events].slice(-25).reverse().map((e: CrossEvent) => (
               <li key={`${e.index}-${e.kind}-${e.direction}`} className="flex gap-2">
                 <span className="w-24 shrink-0 text-muted">{e.date}</span>
-                <span className={e.direction === 'BULL' ? 'text-bull' : 'text-bear'}>{e.direction === 'BULL' ? '▲' : '▼'} {label(e)}</span>
+                <span className={e.direction === 'BULL' ? 'text-bull' : 'text-bear'}>{label(e)}</span>
                 {e.strength && <span className="text-xs text-muted">{STRENGTH[e.strength]}</span>}
               </li>
             ))}
@@ -168,7 +168,7 @@ export function Stock() {
       <section aria-labelledby="nw" className="rounded-xl border border-line p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h3 id="nw" className="font-semibold">News, last 7 days</h3>
-          <span className="text-xs text-muted">{news.isFetching ? 'checking Upstox…' : news.isError ? '⚠ live news unavailable' : 'Upstox News API'}</span>
+          <span className="text-xs text-muted">{news.isFetching ? 'checking Upstox…' : news.isError ? 'live news unavailable' : 'Upstox News API'}</span>
         </div>
         {headlines.length === 0 ? (
           <p className="mt-1 text-sm text-muted">{news.isError && !plan?.news?.ok ? 'Could not read news: not verified as news-free.' : news.isLoading ? 'Loading…' : 'No headlines in the last 7 days.'}</p>

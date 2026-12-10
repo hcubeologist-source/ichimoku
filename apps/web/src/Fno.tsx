@@ -103,7 +103,7 @@ function FoRow({ row, play, open, onToggle }: { row: Row; play: FoPlay; open: bo
         {rupees(x.b.ltp)}<span className={cx('ml-1.5 text-xs', tone(x.today))}>{sp(x.today, 1)}</span>
       </span>
       <span className="whitespace-nowrap text-right" title={`${x.live ? `Live score ${s}, last close ${displayScore(x.closeScore)}` : 'Score at the last close'}.${conf ? ' Confirmed on two closes (✓).' : ' Not confirmed yet.'}`}>
-        {conf && <span className="mr-1 text-[11px] text-muted">✓</span>}
+        {conf && <span className="mr-1 text-[11px] text-muted">conf.</span>}
         <span className={cx('num font-semibold', s < 0 ? 'text-bear' : 'text-bull')}>{s}</span><span className="text-muted">/7</span>
       </span>
       <span className="min-w-0" title={`${x.stageWhy}${r.age > 0 ? ` Signal ${r.age} sessions old.` : ''}`}><StageBadge x={x} /></span>
@@ -182,7 +182,7 @@ function Detail({ row }: { row: Row }) {
         {i.play === 'futures' && <p className="text-muted">{i.action === 'BUY' ? 'Long' : 'Short'} 1 lot = {inr(i.contractValue)} of stock. Loss at the stop {rupees(i.stop)}: <b className="text-bear">−{inr(i.riskPerLot)}</b>. Typical {fall ? 'fall' : 'gain'}: <b className="text-bull">+{inr(i.rewardPerLot)}</b>. Margin is set by the exchange and your broker (check before trading). A stop does not protect against a gap.</p>}
         <p className="text-xs text-muted">Fit {i.fit}: {i.fitParts.map((q) => `${q.label} ${q.points > 0 ? '+' : ''}${q.points}`).join(' · ') || 'no points'}.</p>
         <p className="text-xs text-muted">{x.stageWhy}</p>
-        <Link to="/stock/$key" params={{ key: x.r.key }} className="inline-block text-xs underline">Open {x.r.sym} chart and plan →</Link>
+        <Link to="/stock/$key" params={{ key: x.r.key }} className="inline-block text-xs underline">Open {x.r.sym} chart and plan</Link>
       </div>
       {i.play !== 'futures' && (
         <div>
@@ -296,7 +296,7 @@ export function Fno() {
             label="Stage"
             value={stage}
             onChange={setStage}
-            options={stages.map((st) => ({ k: st, count: counts[st] ?? 0, label: st === 'all' ? 'All' : st === 'early' ? 'Early' : st === 'STARTING' ? <><span className="text-accent">⚡</span>Starting</> : STAGE_LABEL[st], title: st === 'early' ? 'Starting + Fresh' : undefined }))}
+            options={stages.map((st) => ({ k: st, count: counts[st] ?? 0, label: st === 'all' ? 'All' : st === 'early' ? 'Early' : st === 'STARTING' ? 'Starting' : STAGE_LABEL[st], title: st === 'early' ? 'Starting + Fresh' : undefined }))}
             after={<Info id="stage" />}
           />
           <div className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 py-3 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:px-0">

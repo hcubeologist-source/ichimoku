@@ -16,7 +16,7 @@ const COLS = (with5d: boolean) => `minmax(6rem,1fr) 5rem 4.25rem 5.5rem 6.5rem $
 const SORT_KEYS = Object.keys(SCAN_SORTS) as ScanSort[];
 const sp = (n: number | null | undefined, d = 1) => (n == null || !Number.isFinite(n) ? '—' : `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n).toFixed(d)}%`);
 const tone = (n: number | null | undefined) => (n == null || Math.abs(n) < 0.05 ? 'text-muted' : n > 0 ? 'text-bull' : 'text-bear');
-const LIQ = { GOOD: ['', ''], OKAY: ['◐', 'text-warn'], POOR: ['○', 'text-bear'] } as const;
+const LIQ = { GOOD: ['', ''], OKAY: ['Thin', 'text-warn'], POOR: ['Illiquid', 'text-bear'] } as const;
 const STAGE_TONE: Record<Stage, string> = {
   STARTING: 'border-accent/50 bg-accent/10 text-accent', FRESH: 'border-bull/40 bg-bull/10 text-bull', PULLBACK: 'border-bull/30 text-bull',
   TRENDING: 'border-line text-fg', BUILDING: 'border-line text-muted', EXTENDED: 'border-warn/40 bg-warn/10 text-warn', NONE: 'border-line text-muted',
@@ -26,9 +26,9 @@ const STAGES: StageFilter[] = ['all', 'STARTING', 'FRESH', 'PULLBACK', 'TRENDING
 export function StageBadge({ x }: { x: Pick<ScanRow, 'stage' | 'stageLive' | 'stageWhy' | 'dir'> }) {
   return (
     <span title={x.stageWhy} className={cx('inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold', STAGE_TONE[x.stage])}>
-      {x.stageLive && <span aria-label="live">⚡</span>}
+      {x.stageLive && <span aria-label="live" className="size-1.5 rounded-full bg-accent" />}
       {STAGE_LABEL[x.stage]}
-      {x.dir === -1 && x.stage !== 'NONE' && <span className="text-bear">↓</span>}
+      {x.dir === -1 && x.stage !== 'NONE' && <span className="text-bear">down</span>}
     </span>
   );
 }
@@ -39,7 +39,7 @@ function ScoreCell({ x }: { x: ScanRow }) {
   const conf = x.r.conf !== 0 && x.r.conf === x.dir;
   return (
     <span className="whitespace-nowrap text-right" title={`Ichimoku score in whole points${hasHalfPoint(x.score) ? ' (+½ for moderate volume, not shown)' : ''}. ${x.live ? `Live (provisional until the close): ${s}. Last close: ${c}.` : `At the last close: ${c}.`}${conf ? ' Confirmed on two closes (✓).' : ''}`}>
-      {conf && <span className="mr-1 text-[11px] text-muted" aria-label="confirmed">✓</span>}
+      {conf && <span className="mr-1 text-[11px] text-muted" aria-label="confirmed">conf.</span>}
       <span className={cx('num font-semibold', s >= 6 ? 'text-bull' : s <= -6 ? 'text-bear' : '')}>{s}</span>
       <span className="text-muted">/7</span>
     </span>
@@ -186,7 +186,7 @@ export function Scanner() {
         </div>
         <input type="search" aria-label="Search symbol or name" placeholder="Search any stock…" value={f.search} onChange={(e) => setFilters({ search: e.target.value })} className="min-h-10 w-full rounded-xl border border-line bg-surface px-3 text-sm sm:w-64" />
       </div>
-      {stale && <p className="mb-3 rounded-xl border border-warn px-3 py-2 text-xs text-warn">⚠ Daily data is {ago(d.asof)}: the pipeline may have failed.</p>}
+      {stale && <p className="mb-3 rounded-xl border border-warn px-3 py-2 text-xs text-warn">Daily data is {ago(d.asof)}: the pipeline may have failed.</p>}
 
       <Tabs
         label="Stage"
@@ -196,7 +196,7 @@ export function Scanner() {
           k: s,
           count: counts[s] ?? 0,
           title: s === 'STARTING' ? 'Trend forming now: first close with every condition, score up 3+ in 5 sessions, or live momentum today (⚡)' : undefined,
-          label: s === 'all' ? 'All' : s === 'STARTING' ? <><span className="text-accent">⚡</span>Starting</> : STAGE_LABEL[s as Stage],
+          label: s === 'all' ? 'All' : s === 'STARTING' ? 'Starting' : STAGE_LABEL[s as Stage],
         }))}
         after={<Info id="stage" />}
       />

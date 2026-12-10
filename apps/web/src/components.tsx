@@ -1,11 +1,11 @@
 import { freshness, type Quote } from '@ichimoku/core';
 import { changeText, tone } from './format';
 import { ERROR_TEXT, useAuthStatus, useHealth } from './api';
-import { Button, Chip } from './ui';
+import { Button, Chip, Icons } from './ui';
 import { useUI } from './store';
 
 const TONE = { LIVE: 'bull', DELAYED: 'warn', STALE: 'bear', MARKET_CLOSED: 'muted', TOKEN_INVALID: 'bear', NO_DATA: 'muted' } as const;
-const ICON = { LIVE: '●', DELAYED: '◐', STALE: '○', MARKET_CLOSED: '■', TOKEN_INVALID: '⚠', NO_DATA: '–' } as const;
+const ICON = { LIVE: '', DELAYED: '', STALE: '', MARKET_CLOSED: '', TOKEN_INVALID: '', NO_DATA: '' } as const;
 
 export function FreshnessBadge({ quote, marketOpen, tokenValid, now = Date.now() }: { quote?: Pick<Quote, 'ts'>; marketOpen: boolean; tokenValid: boolean; now?: number }) {
   const f = freshness(quote, now, { marketOpen, tokenValid });
@@ -38,11 +38,11 @@ export function ModeBadge() {
   if (isError)
     return (
       <button onClick={() => refetch()} className="min-h-11 text-xs font-semibold text-warn underline">
-        ⚠ Backend unreachable. Retry
+        Backend unreachable. Retry
       </button>
     );
   if (!data) return <Chip>Checking…</Chip>;
-  return data.mode === 'demo' ? <Chip tone="warn">DEMO · no live data</Chip> : <Chip tone="bull">● LIVE DATA</Chip>;
+  return data.mode === 'demo' ? <Chip tone="warn">Demo data</Chip> : <Chip tone="bull">Live data</Chip>;
 }
 
 /** Shown whenever the OAuth session lapsed (daily 03:30 IST expiry): cached prices are never shown as live then. */
@@ -51,7 +51,7 @@ export function ReconnectBanner() {
   if (!data?.oauthConfigured || !data.needsReconnect) return null;
   return (
     <div role="alert" className="flex flex-wrap items-center justify-between gap-2 border-b border-bear/50 bg-bear/10 px-4 py-2 text-sm">
-      <span>⚠ {ERROR_TEXT.token_invalid}</span>
+      <span>{ERROR_TEXT.token_invalid}</span>
       <a href="/api/auth/login" className="inline-flex min-h-11 items-center rounded-xl bg-bear px-4 font-semibold text-white">
         Reconnect Upstox
       </a>
@@ -62,7 +62,7 @@ export function ReconnectBanner() {
 export function ErrorBlock({ code, onRetry }: { code: string; onRetry: () => void }) {
   return (
     <div role="alert" className="rounded-2xl border border-warn/40 bg-warn/5 p-4 text-sm">
-      <p>⚠ {ERROR_TEXT[code] ?? 'Something went wrong.'}</p>
+      <p>{ERROR_TEXT[code] ?? 'Something went wrong.'}</p>
       <div className="mt-2">
         <Button onClick={onRetry}>Retry</Button>
       </div>
@@ -105,9 +105,9 @@ export function Star({ row, price, className = '' }: { row: { key: string; sym: 
         e.stopPropagation();
         toggle(row.key, { price: price ?? row.close ?? null, band: row.band, sym: row.sym, name: row.name });
       }}
-      className={`grid size-9 shrink-0 place-items-center rounded-lg text-lg transition-colors hover:bg-surface2 ${on ? 'text-warn' : 'text-muted'} ${className}`}
+      className={`grid size-9 shrink-0 place-items-center rounded-lg transition-colors hover:bg-surface2 ${on ? 'text-warn' : 'text-muted'} ${className}`}
     >
-      {on ? '★' : '☆'}
+      {on ? Icons.starFilled : Icons.star}
     </button>
   );
 }

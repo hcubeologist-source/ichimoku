@@ -8,11 +8,11 @@ import { useUI } from './store';
 import { Card, Chip, Stat } from './ui';
 
 export const VERDICT: Record<Verdict, { label: string; tone: 'bull' | 'warn' | 'bear'; icon: string }> = {
-  BUY_SETUP: { label: 'BUY SETUP', tone: 'bull', icon: '✔' },
-  WATCH: { label: 'WATCH', tone: 'warn', icon: '◐' },
-  NO_TRADE: { label: 'NO TRADE', tone: 'bear', icon: '✖' },
+  BUY_SETUP: { label: 'BUY SETUP', tone: 'bull', icon: '' },
+  WATCH: { label: 'WATCH', tone: 'warn', icon: '' },
+  NO_TRADE: { label: 'NO TRADE', tone: 'bear', icon: '' },
 };
-const G_ICON = { PASS: '✔', FAIL: '✖', UNKNOWN: '?' } as const;
+const G_ICON = { PASS: 'Pass', FAIL: 'Fail', UNKNOWN: 'Check' } as const;
 const G_CLASS = { PASS: 'text-bull', FAIL: 'text-bear', UNKNOWN: 'text-warn' } as const;
 
 export function VerdictChip({ v }: { v: Verdict }) {
@@ -23,7 +23,7 @@ export function VerdictChip({ v }: { v: Verdict }) {
 export function EvidenceLine({ e, stock }: { e: Evidence | null | undefined; stock?: TradePlan['stockEvidence'] }) {
   if (!e) return <p className="text-xs text-muted">Evidence not computed yet.</p>;
   const a = e.all;
-  if (!e.sufficient) return <p className="text-xs text-warn">◐ Insufficient evidence: {a.n} pooled trades (need 30). BUY SETUP is not allowed.</p>;
+  if (!e.sufficient) return <p className="text-xs text-warn">Insufficient evidence: {a.n} pooled trades (need 30). BUY SETUP is not allowed.</p>;
   return (
     <p className="num text-xs text-muted">
       {a.n} pooled trades · reached +5% before stop <b className="text-fg">{(a.hit[5]! * 100).toFixed(0)}%</b> · +6% {(a.hit[6]! * 100).toFixed(0)}% · +7% {(a.hit[7]! * 100).toFixed(0)}% · median {a.medianDaysToT1 ?? '—'} d to +5% · net expectancy{' '}
@@ -60,7 +60,7 @@ export function GateList({ gates }: { gates: Gate[] }) {
 }
 
 const SEV = { HIGH: 'text-bear', WATCH: 'text-warn', INFO: 'text-muted' } as const;
-const SEV_ICON = { HIGH: '✖', WATCH: '◐', INFO: '·' } as const;
+const SEV_ICON = { HIGH: 'High', WATCH: 'Watch', INFO: 'Info' } as const;
 
 export function Intel({ plan }: { plan: TradePlan }) {
   const items = plan.news?.items.slice(0, 6) ?? [];
@@ -68,7 +68,7 @@ export function Intel({ plan }: { plan: TradePlan }) {
   if (!plan.news && !plan.events) return <p className="text-xs text-muted">News and events are looked up only for stocks that pass every other gate.</p>;
   return (
     <div className="space-y-2">
-      {plan.news?.ok === false && <p className="text-xs text-warn">⚠ News feed could not be read; not verified.</p>}
+      {plan.news?.ok === false && <p className="text-xs text-warn">News feed could not be read; not verified.</p>}
       {items.length > 0 && (
         <ul className="space-y-1 text-sm">
           {items.map((n) => (
@@ -126,7 +126,7 @@ export function PlanCard({ plan, evidence, compact = false }: { plan: TradePlan;
 
       {compact ? (
         <div className="mt-3 flex flex-wrap gap-1.5">
-          {failing.map((g) => <Chip key={g.id} tone="bear">✖ {g.label}</Chip>)}
+          {failing.map((g) => <Chip key={g.id} tone="bear">{g.label}</Chip>)}
           {unknown.length > 0 && <Chip tone="warn" title="News or event source unavailable or incomplete">? News/events unverified</Chip>}
         </div>
       ) : (

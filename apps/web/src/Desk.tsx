@@ -11,6 +11,7 @@ import { ago, lakhCrore, rupees, rupees0 } from './format';
 import { askPermission, notifySupported } from './Notifications';
 import { enablePush, pushSupported } from './push';
 import { PlanCard } from './PlanCard';
+import { Overview } from './Overview';
 import { useUI } from './store';
 import { Card, Chip, Empty, Skeleton, cx } from './ui';
 
@@ -97,7 +98,7 @@ function IndexTile({ label, x, vix, error }: { label: string; x?: Quote; vix: bo
           <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
             <span className={cx('num rounded px-0.5 text-lg font-semibold transition-colors', flash)}>{px(x.ltp)}</span>
             <span className={cx('num text-xs font-semibold', tc)}>
-              {x.change == null ? '—' : `${x.change > 0 ? '▲ +' : x.change < 0 ? '▼ −' : ''}${Math.abs(x.change).toFixed(2)} (${sp(x.changePct)})`}
+              {x.change == null ? '—' : `${x.change > 0 ? '+' : x.change < 0 ? '−' : ''}${Math.abs(x.change).toFixed(2)} (${sp(x.changePct)})`}
             </span>
           </div>
           {range != null && (
@@ -142,7 +143,7 @@ const EMPTY_ODDS = new Map<string, Odds>();
 type Row = BoardRow & { odds?: Odds; m: SetupMetrics; st: StageView; start: MomentumStart | null; rank: number };
 
 const TABS = {
-  starting: { label: '⚡ Momentum starting', hint: 'Trends turning up right now on volume, before the day’s move is spent (live). Outside market hours: setups that started forming at the last close' },
+  starting: { label: 'Momentum starting', hint: 'Trends turning up right now on volume, before the day’s move is spent (live). Outside market hours: setups that started forming at the last close' },
   best: { label: 'Best setups', hint: 'Score 6+, confirmed, not extended (within 6% of Kijun), ordered by score' },
   large: { label: 'Large caps', hint: 'The 100 most traded stocks with a bullish trend, ordered by score' },
   fresh: { label: 'Fresh', hint: 'Confirmed in the last 5 sessions: early in the move' },
@@ -302,7 +303,7 @@ function Watchlist({ rows }: { rows: BoardRow[] }) {
         )}
       </div>
       {rows.length === 0 ? (
-        <div className="px-5 pb-5 text-sm text-muted">Tap ☆ on any stock to track it here with its gain since you added it. Your list is saved to your sync code, so it survives logins and other devices.</div>
+        <div className="px-5 pb-5 text-sm text-muted">Star any stock to track it here with its gain since you added it. Your list is saved to your sync code, so it survives logins and other devices.</div>
       ) : (
         <ul>
           <li className="label grid grid-cols-[1fr_auto_auto] gap-3 border-b border-line px-4 pb-1.5 sm:px-5"><span>Stock</span><span className="w-[4.5rem] text-right">Today</span><span className="w-[4.5rem] text-right">Since add</span></li>
@@ -357,7 +358,7 @@ function RecentAlerts() {
           {items.map((a) => (
             <li key={a.id}>
               <Link to="/stock/$key" params={{ key: a.key }} className="flex gap-2 border-t border-line/60 px-4 py-2 hover:bg-surface2/60 sm:px-5">
-                <span aria-hidden className={cx('mt-0.5 text-xs', a.tone === 'bull' ? 'text-bull' : a.tone === 'bear' ? 'text-bear' : 'text-warn')}>{a.kind === 'momentum' ? '⚡' : a.tone === 'bull' ? '▲' : a.tone === 'bear' ? '▼' : '!'}</span>
+                <span aria-hidden className={cx('mt-1.5 size-2 shrink-0 rounded-full', a.tone === 'bull' ? 'bg-bull' : a.tone === 'bear' ? 'bg-bear' : 'bg-warn')} />
                 <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{a.title}</span><span className="block text-[11px] text-muted">{ago(a.ts)}</span></span>
               </Link>
             </li>
@@ -423,16 +424,18 @@ export function Desk() {
       {/* header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Desk</h1>
+          <h1 className="text-xl font-semibold tracking-tight">Dashboard</h1>
           <p className="text-sm text-muted">
             {sessionDate} · {market.known ? (market.open ? <span className="text-bull">market open</span> : 'market closed') : 'checking market…'} · {market.open ? <>Ichimoku scores <span className="text-bull">live</span> (provisional, confirmed at close) · last confirmed {signalDate}</> : <>Ichimoku signals from the {signalDate} close</>}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {!d!.complete && <Chip tone="warn">◐ Partial snapshot {d!.progress.done}/{d!.progress.total}</Chip>}
+          {!d!.complete && <Chip tone="warn">Partial snapshot {d!.progress.done}/{d!.progress.total}</Chip>}
           <FreshnessBadge quote={newest} marketOpen={market.open} tokenValid={market.tokenValid} />
         </div>
       </div>
+
+      <Overview />
 
       <MarketStrip />
 

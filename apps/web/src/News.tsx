@@ -11,9 +11,9 @@ import { useUI } from './store';
 import { Card, Chip, Empty, SectionTitle, Skeleton } from './ui';
 
 const IMPACT = {
-  BULLISH: { tone: 'bull', icon: '▲', label: 'Bullish' },
-  BEARISH: { tone: 'bear', icon: '▼', label: 'Bearish' },
-  NEUTRAL: { tone: 'muted', icon: '■', label: 'Neutral' },
+  BULLISH: { tone: 'bull', icon: '', label: 'Bullish' },
+  BEARISH: { tone: 'bear', icon: '', label: 'Bearish' },
+  NEUTRAL: { tone: 'muted', icon: '', label: 'Neutral' },
 } as const;
 const STRENGTH = { 1: 'mild', 2: 'moderate', 3: 'strong' } as const;
 const REL = { HIGH: 'bull', MEDIUM: 'warn', LOW: 'muted' } as const;
@@ -30,7 +30,7 @@ export function ImpactChip({ a }: { a: NewsAssessment }) {
 export function RelevanceChip({ a }: { a: NewsAssessment }) {
   return (
     <Chip tone={REL[a.relevanceLabel]} title={`${a.mentioned ? 'Names the stock' : 'Does not name the stock'}${a.roundup ? ', market round-up' : ''}. Score ${a.relevance}/100.`}>
-      {a.relevanceLabel === 'HIGH' ? '●' : a.relevanceLabel === 'MEDIUM' ? '◐' : '○'} {a.relevanceLabel.toLowerCase()} relevance
+      {a.relevanceLabel.toLowerCase()} relevance
     </Chip>
   );
 }
@@ -45,7 +45,7 @@ export function NewsRow({ n, sym, stockKey, ctx, a: given, tags }: { n: NewsItem
         {sym && stockKey && <Link to="/stock/$key" params={{ key: stockKey }} className="mr-1 text-sm font-bold hover:underline">{sym}</Link>}
         <ImpactChip a={a} />
         <RelevanceChip a={a} />
-        {risk && <Chip tone="bear" title="Red-flag keyword: blocks a buy setup">✖ risk flag{n.why ? `: ${n.why}` : ''}</Chip>}
+        {risk && <Chip tone="bear" title="Red-flag keyword: blocks a buy setup">Risk flag{n.why ? `: ${n.why}` : ''}</Chip>}
         {tags}
       </div>
       <a href={n.url} target="_blank" rel="noopener noreferrer" className="mt-1 block text-sm font-medium hover:underline">{n.title}</a>
@@ -172,8 +172,8 @@ export function News() {
 
       <div className="grid gap-3 sm:grid-cols-3">
         <Card className="!p-4"><div className="label">Headlines</div><div className="num mt-1 text-2xl font-semibold">{all.length}</div><div className="text-xs text-muted">{liveOk}/{batches.length} live batches read</div></Card>
-        <Card className="!p-4"><div className="label">Bullish impact</div><div className="num mt-1 text-2xl font-semibold text-bull">▲ {counts.bull}</div></Card>
-        <Card className="!p-4"><div className="label">Bearish impact</div><div className="num mt-1 text-2xl font-semibold text-bear">▼ {counts.bear}</div></Card>
+        <Card className="!p-4"><div className="label">Bullish impact</div><div className="num mt-1 text-2xl font-semibold text-bull">{counts.bull}</div></Card>
+        <Card className="!p-4"><div className="label">Bearish impact</div><div className="num mt-1 text-2xl font-semibold text-bear">{counts.bear}</div></Card>
       </div>
 
       {(pulse.bull.length > 0 || pulse.bear.length > 0) && (
@@ -205,14 +205,14 @@ export function News() {
 
       <div className="flex flex-wrap items-center gap-2">
         <input aria-label="Filter news" placeholder="Symbol or keyword…" value={q} onChange={(e) => setQ(e.target.value)} className="min-h-11 flex-1 rounded-xl border border-line bg-transparent px-3 sm:max-w-xs" />
-        <Seg value={scope} onChange={setScope} options={[['ALL', 'All stocks'], ['MINE', '★ Mine'], ['SETUPS', 'Setups']]} label="Which stocks" />
-        <Seg value={impact} onChange={setImpact} options={[['ALL', 'Any impact'], ['BULLISH', '▲ Bullish'], ['BEARISH', '▼ Bearish']]} label="Impact" />
+        <Seg value={scope} onChange={setScope} options={[['ALL', 'All stocks'], ['MINE', 'Mine'], ['SETUPS', 'Setups']]} label="Which stocks" />
+        <Seg value={impact} onChange={setImpact} options={[['ALL', 'Any impact'], ['BULLISH', 'Bullish'], ['BEARISH', 'Bearish']]} label="Impact" />
         <select aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value as 'relevance' | 'latest')} className="min-h-11 rounded-xl border border-line bg-surface2 px-2 text-sm">
           <option value="relevance">Most relevant</option><option value="latest">Latest</option>
         </select>
-        <button aria-pressed={hideLow} onClick={() => setHideLow(!hideLow)} className={`min-h-11 rounded-xl border px-3 text-sm ${hideLow ? 'border-fg bg-fg text-bg' : 'border-line'}`}>{hideLow ? '✓ ' : ''}Hide low relevance</button>
+        <button aria-pressed={hideLow} onClick={() => setHideLow(!hideLow)} className={`min-h-11 rounded-xl border px-3 text-sm ${hideLow ? 'border-fg bg-fg text-bg' : 'border-line'}`}>Hide low relevance</button>
       </div>
-      {errCode && <p className="text-xs text-warn">⚠ Some live news could not be read ({ERROR_TEXT[errCode] ?? errCode}). A stock missing here is not verified as news-free.</p>}
+      {errCode && <p className="text-xs text-warn">Some live news could not be read ({ERROR_TEXT[errCode] ?? errCode}). A stock missing here is not verified as news-free.</p>}
 
       <Card>
         <SectionTitle aside={`${shown.length} shown`}>Headlines</SectionTitle>
