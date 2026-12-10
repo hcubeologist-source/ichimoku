@@ -1,5 +1,6 @@
 name: Push alerts
-# Sends phone/desktop notifications while the browser is closed (see packages/pipeline/src/alerts.ts).
+# Sends phone/desktop notifications while the browser is closed (see packages/pipeline/src/alerts.ts). People,
+# watchlists, trades, alert settings and push subscriptions are read from Supabase with SUPABASE_SECRET_KEY.
 # Every 10 minutes during NSE hours, Mon-Fri. GitHub may start scheduled runs several minutes late, so alerts can
 # lag the move; the in-tab alerts stay instant while the app is open. The job checks Upstox market status itself,
 # so holidays and runs outside the session send no price alerts.
@@ -27,7 +28,8 @@ jobs:
         env:
           UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
           INGEST_URL: ${{ secrets.INGEST_URL }}
-          INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
           VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
