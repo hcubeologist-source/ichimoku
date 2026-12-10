@@ -1,10 +1,10 @@
 /**
- * Alerts with the browser closed: subscribe this browser to Web Push and register the subscription under the
- * sync code. The scheduled job (GitHub Actions) evaluates the watchlist and sends the notifications.
- * Needs a service worker, so it works on the deployed site (not the Vite dev server). On iPhone it needs the app
- * added to the Home Screen first (iOS 16.4+).
+ * Alerts with the browser closed: subscribe this browser to Web Push and save the subscription under the signed-in
+ * person in Supabase (push_subs). The scheduled job (GitHub Actions) evaluates everyone's stocks and sends the
+ * notifications. Needs a service worker, so it works on the deployed site (not the Vite dev server). On iPhone it
+ * needs the app added to the Home Screen first (iOS 16.4+).
  */
-import { useUI } from './store';
+import { sb, useSession } from './supabase';
 
 export type PushState = 'unsupported' | 'not_configured' | 'denied' | 'off' | 'on';
 
@@ -20,8 +20,7 @@ function keyBytes(b64u: string): Uint8Array<ArrayBuffer> {
 
 async function registration(): Promise<ServiceWorkerRegistration | null> {
   if (!pushSupported()) return null;
-  const reg = await navigator.serviceWorker.getRegistration();
-  return reg ?? null;
+  return (await navigator.serviceWorker.getRegistration()) ?? null;
 }
 
 async function publicKey(): Promise<string | null> {
@@ -33,12 +32,12 @@ async function publicKey(): Promise<string | null> {
   }
 }
 
-const headers = { 'content-type': 'application/json', 'x-requested-with': 'ichimoku' };
-
 async function register(sub: PushSubscription): Promise<boolean> {
-  const id = useUI.getState().syncId;
-  const r = await fetch(`/api/push/${id}`, { method: 'PUT', headers, body: JSON.stringify({ subscription: sub.toJSON() }) }).catch(() => null);
-  return !!r?.ok;
+  const uid = useSession.getState().session?.user.id;
+  const j = sub.toJSON();
+  if (!uid || !j.endpoint || !j.keys?.p256dh || !j.keys.auth) return false;
+  const { error } = await sb.from('push_subs').upsert({ user_id: uid, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, user_agent: navigator.userAgent.slice(0, 200) }, { onConflict: 'user_id,endpoint' });
+  return !error;
 }
 
 export async function pushState(): Promise<PushState> {
@@ -51,7 +50,7 @@ export async function pushState(): Promise<PushState> {
   return (await publicKey()) ? 'off' : 'not_configured';
 }
 
-/** Ask permission, subscribe, register with the server. Returns the resulting state. */
+/** Ask permission, subscribe, save the subscription for this person. Returns the resulting state. */
 export async function enablePush(): Promise<PushState> {
   if (!pushSupported()) return 'unsupported';
   const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
@@ -61,23 +60,33 @@ export async function enablePush(): Promise<PushState> {
   const reg = (await registration()) ?? (await navigator.serviceWorker.ready);
   const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) }));
   if (!(await register(sub))) return 'off';
-  await reg.showNotification('Alerts are on', { body: 'You will be notified of big moves on your watchlist and momentum breakouts, even with the browser closed.', tag: 'push-on' });
+  await reg.showNotification('Alerts are on', { body: 'You will be told when a stock you hold, paper-trade or watch weakens or turns strong, even with the browser closed.', tag: 'push-on', icon: '/icon-192.png' });
   return 'on';
 }
 
 export async function disablePush(): Promise<PushState> {
   const reg = await registration();
   const sub = await reg?.pushManager.getSubscription();
+  if (sub) await sb.from('push_subs').delete().eq('endpoint', sub.endpoint);
   await sub?.unsubscribe();
-  await fetch(`/api/push/${useUI.getState().syncId}`, { method: 'DELETE', headers }).catch(() => null);
   return 'off';
 }
 
-/** On start (and after a sync code change): re-register an existing subscription, which can rotate. */
+/** After sign-in: re-register an existing subscription (it can rotate, or belong to the previous person). */
 export async function refreshPush(): Promise<void> {
   try {
     const sub = await (await registration())?.pushManager.getSubscription();
     if (sub) await register(sub);
+  } catch {
+    /* best effort */
+  }
+}
+
+/** Before sign-out: this device should stop receiving the person's alerts. */
+export async function forgetPush(): Promise<void> {
+  try {
+    const sub = await (await registration())?.pushManager.getSubscription();
+    if (sub) await sb.from('push_subs').delete().eq('endpoint', sub.endpoint);
   } catch {
     /* best effort */
   }

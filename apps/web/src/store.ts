@@ -26,13 +26,8 @@ interface UI {
   watchMeta: Record<string, WatchMeta>;
   alertPrefs: AlertPrefs;
   setAlertPrefs: (p: Partial<AlertPrefs>) => void;
-  /** Last local change of synced state (watchlist, watchMeta, alertPrefs), epoch ms. */
+  /** Last local change of the watchlist or alert preferences, epoch ms. */
   updatedAt: number;
-  /** Random code that names this person's synced state on the server. */
-  syncId: string;
-  setSyncId: (id: string) => void;
-  /** Replace synced state with a newer copy from the server (does not bump updatedAt). */
-  adopt: (s: { watchlist: string[]; watchMeta?: Record<string, WatchMeta>; alertPrefs?: Partial<AlertPrefs>; updatedAt: number }) => void;
   /** Verdict per stock when the user last acknowledged alerts. */
   seen: Record<string, string>;
   setSeen: (m: Record<string, string>) => void;
@@ -59,11 +54,6 @@ function cleanFilters(f: Partial<Filters> | undefined): Filters {
   return out;
 }
 
-export function newSyncId(): string {
-  const b = crypto.getRandomValues(new Uint8Array(18));
-  return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
 export const useUI = create<UI>()(
   persist(
     (set) => ({
@@ -74,15 +64,6 @@ export const useUI = create<UI>()(
       alertPrefs: DEFAULT_ALERTS,
       setAlertPrefs: (p) => set((s) => ({ alertPrefs: { ...s.alertPrefs, ...p }, updatedAt: Date.now() })),
       updatedAt: 0,
-      syncId: '',
-      setSyncId: (syncId) => set({ syncId }),
-      adopt: (x) =>
-        set((s) => ({
-          watchlist: [...new Set(x.watchlist)],
-          watchMeta: x.watchMeta ?? s.watchMeta,
-          alertPrefs: { ...DEFAULT_ALERTS, ...s.alertPrefs, ...(x.alertPrefs ?? {}) },
-          updatedAt: x.updatedAt,
-        })),
       seen: {},
       setSeen: (seen) => set({ seen }),
       filters: DEFAULT_FILTERS,
@@ -111,7 +92,6 @@ export const useUI = create<UI>()(
           filters: cleanFilters(x.filters),
           alertPrefs: { ...DEFAULT_ALERTS, ...(x.alertPrefs ?? {}) },
           watchMeta: x.watchMeta ?? {},
-          syncId: x.syncId || newSyncId(),
           updatedAt: x.updatedAt ?? (x.watchlist?.length ? 1 : 0),
         };
       },

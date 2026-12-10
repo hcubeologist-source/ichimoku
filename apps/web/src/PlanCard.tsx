@@ -1,6 +1,8 @@
 import { Link } from '@tanstack/react-router';
 import { edgeOf, effectiveVerdict, sizePlan, type Edge, type Evidence, type Gate, type TradePlan, type Verdict } from '@ichimoku/core';
-import { PaperButton } from './PaperButton';
+import { useState } from 'react';
+import { TradeDialog } from './trade';
+import { useReadOnly } from './supabase';
 import { lakhCrore, pct, rupees, rupees0 } from './format';
 import { useUI } from './store';
 import { Card, Chip, Stat } from './ui';
@@ -133,7 +135,20 @@ export function PlanCard({ plan, evidence, compact = false }: { plan: TradePlan;
           <div className="mt-4"><div className="label mb-2">News and events</div><Intel plan={plan} /></div>
         </>
       )}
-      <div className="mt-3 flex flex-wrap gap-2"><PaperButton plan={plan} /></div>
+      <PaperTrade plan={plan} />
     </Card>
+  );
+}
+
+/** Opens a paper buy pre-filled with this plan's stop and first target. */
+function PaperTrade({ plan }: { plan: TradePlan }) {
+  const [open, setOpen] = useState(false);
+  const readOnly = useReadOnly();
+  if (readOnly) return null;
+  return (
+    <div className="mt-3 flex flex-wrap gap-2">
+      <button type="button" onClick={() => setOpen(true)} className="inline-flex min-h-9 items-center rounded-lg border border-line px-3 text-sm font-semibold hover:bg-surface2">Paper trade this</button>
+      {open && <TradeDialog book="paper" onClose={() => setOpen(false)} initial={{ stock: { key: plan.key, sym: plan.sym, name: plan.name, ex: plan.key.startsWith('BSE') ? 'BSE' : 'NSE' }, side: 'buy', target: plan.targets.t1, stop: plan.stop }} />}
+    </div>
   );
 }

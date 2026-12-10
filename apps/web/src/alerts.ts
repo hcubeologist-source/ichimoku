@@ -1,12 +1,17 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { NewAlert } from '@ichimoku/core';
+import type { AlertSeverity, NewAlert, PersonalKind } from '@ichimoku/core';
 
 export { dayLevels, priceAlerts, setupAlerts, type AlertKind } from '@ichimoku/core';
-export interface Alert extends NewAlert {
+export interface Alert extends Omit<NewAlert, 'kind'> {
+  kind: NewAlert['kind'] | PersonalKind;
   ts: number;
   read: boolean;
+  severity?: AlertSeverity;
+  relevance?: number;
+  action?: string;
 }
+export type LocalAlert = Omit<Alert, 'ts' | 'read'>;
 
 interface AlertStore {
   items: Alert[];
@@ -15,7 +20,7 @@ interface AlertStore {
   /** Verdicts at the last snapshot seen, to detect setup changes. Null until the first snapshot. */
   verdicts: Record<string, string> | null;
   verdictDate: string;
-  add: (a: NewAlert[], now?: number) => Alert[];
+  add: (a: LocalAlert[], now?: number) => Alert[];
   setVerdicts: (v: Record<string, string>, date: string) => void;
   markAllRead: () => void;
   markRead: (id: string) => void;

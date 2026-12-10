@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { askPermission, notifySupported } from './Notifications';
-import { applyCode, onSync, syncState } from './sync';
 import { disablePush, enablePush, pushState, type PushState } from './push';
 import { api } from './api';
 import { UpstoxConnection } from './components';
 import { useLive } from './live';
 import { ago } from './format';
 import { useUI } from './store';
-import { Card, Chip, Icons, SectionTitle } from './ui';
+import { sb, useSession } from './supabase';
+import { initials } from './initials';
+import { Button, Card, Chip, Field, Icons, Notice, PageHeader, SectionTitle, cx, inputCls } from './ui';
 
 interface HealthFull {
   ok: boolean;
@@ -20,83 +21,126 @@ interface HealthFull {
 
 function NumberField({ label, hint, value, onChange, step = 1, min = 0, suffix }: { label: string; hint?: string; value: number; onChange: (n: number) => void; step?: number; min?: number; suffix?: string }) {
   return (
-    <label className="block">
-      <span className="text-sm font-medium">{label}</span>
-      <div className="mt-1 flex items-center gap-2">
-        <input type="number" inputMode="decimal" min={min} step={step} value={value} onChange={(e) => Number.isFinite(e.target.valueAsNumber) && onChange(e.target.valueAsNumber)} className="num min-h-11 w-40 rounded-xl border border-line bg-surface2 px-3" />
+    <Field label={label} hint={hint}>
+      <div className="flex items-center gap-2">
+        <input type="number" inputMode="decimal" min={min} step={step} value={value} onChange={(e) => Number.isFinite(e.target.valueAsNumber) && onChange(e.target.valueAsNumber)} className={cx(inputCls, 'w-40')} />
         {suffix && <span className="text-sm text-muted">{suffix}</span>}
       </div>
-      {hint && <span className="mt-1 block text-xs text-muted">{hint}</span>}
-    </label>
+    </Field>
   );
 }
+
+const NAV = [
+  ['account', 'Account'],
+  ['alerts', 'Alerts'],
+  ['mcp', 'AI assistants (MCP)'],
+  ['trading', 'Capital and risk'],
+  ['appearance', 'Appearance'],
+  ['data', 'Data and connection'],
+] as const;
 
 export function Settings() {
   const { settings, setSettings } = useUI();
   const h = useQuery({ queryKey: ['health-full'], queryFn: () => api<HealthFull>('/api/health'), retry: 0 });
   const live = useLive();
   return (
-    <div className="space-y-5">
-      <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-
-      <Card>
-        <SectionTitle>Capital and risk</SectionTitle>
-        <div className="grid gap-5 sm:grid-cols-3">
-          <NumberField label="Capital" value={settings.capital} step={10000} suffix="₹" onChange={(capital) => setSettings({ capital })} hint="Used to size every plan." />
-          <NumberField label="Risk per trade" value={settings.riskPct} step={0.05} suffix="% of capital" onChange={(riskPct) => setSettings({ riskPct })} hint="Loss if the stop is hit (incl. charges)." />
-          <NumberField label="Max per position" value={settings.maxPositionPct} step={1} suffix="% of capital" onChange={(maxPositionPct) => setSettings({ maxPositionPct })} />
-        </div>
-        <p className="mt-4 text-xs text-muted">Price vs cloud uses the standard Ichimoku cloud (spans displaced 26 sessions, as drawn on every chart); cloud colour uses the future cloud. Gate thresholds (stop cap 3.5%, targets +5% / +7%, extension 6%, minimum R:R 1.5, 30-trade evidence minimum) are fixed in the daily pipeline for now and shown on every plan.</p>
-      </Card>
-
-      <AlertSettings />
-
-      <SyncSettings />
-
-      <Card>
-        <SectionTitle>Results dates</SectionTitle>
-        <label className="flex min-h-11 cursor-pointer items-start gap-3 text-sm">
-          <input type="checkbox" checked={settings.userChecksEvents} onChange={(e) => setSettings({ userChecksEvents: e.target.checked })} className="mt-1 size-5" />
-          <span>I check each company's results and board-meeting dates myself before entering.<span className="mt-1 block text-xs text-muted">No free source lists them, so that gate is otherwise "unverified" and nothing can reach BUY SETUP. Turning this on lets a stock whose every other gate passes show as BUY SETUP, labelled "you verify results date". Ex-dates (dividend, split, bonus) are still checked automatically.</span></span>
-        </label>
-      </Card>
-
-      <Card>
-        <SectionTitle>Appearance</SectionTitle>
-        <div className="flex gap-2" role="group" aria-label="Theme">
-          {(['dark', 'light'] as const).map((t) => (
-            <button key={t} aria-pressed={settings.theme === t} onClick={() => setSettings({ theme: t })} className={`inline-flex min-h-11 items-center gap-2 rounded-xl border px-4 text-sm font-semibold ${settings.theme === t ? 'border-fg bg-fg text-bg' : 'border-line'}`}>
-              {t === 'dark' ? Icons.moon : Icons.sun}{t === 'dark' ? 'True black' : 'Light'}
-            </button>
-          ))}
-        </div>
-      </Card>
-
-      <Card>
-        <SectionTitle>Upstox connection</SectionTitle>
-        <UpstoxConnection />
-      </Card>
-
-      <Card>
-        <SectionTitle>Data health</SectionTitle>
-        {h.isLoading ? <p className="text-sm text-muted">Checking…</p> : h.isError || !h.data ? <p className="text-sm text-warn">⚠ Could not reach /api/health.</p> : (
-          <ul className="space-y-2 text-sm">
-            <li className="flex items-center justify-between"><span>Mode</span>{h.data.mode === 'live' ? <Chip tone="bull">● live</Chip> : <Chip tone="warn">demo</Chip>}</li>
-            <li className="flex items-center justify-between"><span>Database</span>{h.data.d1 === 'ok' ? <Chip tone="bull">✔ ok</Chip> : <Chip tone="bear">✖ {h.data.d1}</Chip>}</li>
-            <li className="flex items-center justify-between"><span>Market-data token</span><Chip>{h.data.token.source}</Chip></li>
-            <li className="flex items-center justify-between"><span>Live price stream (websocket)</span><Chip tone={live.status === 'open' ? 'bull' : live.status === 'unavailable' ? 'bear' : 'muted'}>{live.status === 'open' ? `● streaming ${live.subscribed}` : live.status}{live.lastTick ? ` · tick ${ago(live.lastTick)}` : ''}</Chip></li>
-            <li className="flex items-center justify-between"><span>Last snapshot written</span>{h.data.snapshotAsOf ? <Chip tone={Date.now() - h.data.snapshotAsOf > 36 * 3600_000 ? 'warn' : 'bull'}>{ago(h.data.snapshotAsOf)}</Chip> : <Chip tone="warn">never</Chip>}</li>
+    <div>
+      <PageHeader title="Settings" />
+      <div className="grid gap-6 lg:grid-cols-[12rem_minmax(0,1fr)]">
+        <nav aria-label="Settings sections" className="hidden lg:block">
+          <ul className="sticky top-20 space-y-0.5 text-sm">
+            {NAV.map(([id, label]) => <li key={id}><a href={`#${id}`} className="block rounded-md px-2.5 py-1.5 text-muted hover:bg-surface2 hover:text-fg">{label}</a></li>)}
           </ul>
-        )}
-      </Card>
+        </nav>
+        <div className="min-w-0 space-y-5">
+          <AccountSettings />
+          <AlertSettings />
+          <McpSettings />
+
+          <Card id="trading">
+            <SectionTitle sub="Used to size trade plans on the Dashboard and stock pages.">Capital and risk</SectionTitle>
+            <div className="grid gap-5 sm:grid-cols-3">
+              <NumberField label="Capital" value={settings.capital} step={10000} suffix="₹" onChange={(capital) => setSettings({ capital })} />
+              <NumberField label="Risk per trade" value={settings.riskPct} step={0.05} suffix="% of capital" onChange={(riskPct) => setSettings({ riskPct })} hint="Loss if the stop is hit, incl. charges." />
+              <NumberField label="Max per position" value={settings.maxPositionPct} step={1} suffix="% of capital" onChange={(maxPositionPct) => setSettings({ maxPositionPct })} />
+            </div>
+            <label className="mt-5 flex cursor-pointer items-start gap-3 text-sm">
+              <input type="checkbox" checked={settings.userChecksEvents} onChange={(e) => setSettings({ userChecksEvents: e.target.checked })} className="mt-0.5 size-4" />
+              <span>I check results and board-meeting dates myself before entering.<span className="mt-0.5 block text-xs text-muted">No free source lists them, so that gate is otherwise unverified and nothing reaches BUY SETUP. Ex-dates (dividend, split, bonus) are still checked automatically.</span></span>
+            </label>
+          </Card>
+
+          <Card id="appearance">
+            <SectionTitle>Appearance</SectionTitle>
+            <div className="flex gap-2" role="group" aria-label="Theme">
+              {(['dark', 'light'] as const).map((t) => (
+                <button key={t} type="button" aria-pressed={settings.theme === t} onClick={() => setSettings({ theme: t })} className={cx('inline-flex min-h-10 items-center gap-2 rounded-lg border px-4 text-sm font-semibold', settings.theme === t ? 'border-accent bg-accent/10 text-fg' : 'border-line text-muted')}>
+                  {t === 'dark' ? Icons.moon : Icons.sun}{t === 'dark' ? 'Dark' : 'Light'}
+                </button>
+              ))}
+            </div>
+          </Card>
+
+          <Card id="data">
+            <SectionTitle>Data and connection</SectionTitle>
+            <UpstoxConnection />
+            <div className="mt-5 border-t border-line pt-4">
+              {h.isLoading ? <p className="text-sm text-muted">Checking</p> : h.isError || !h.data ? <Notice tone="warn">Could not reach the market-data service.</Notice> : (
+                <dl className="grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
+                  <div className="flex items-center justify-between"><dt className="text-muted">Mode</dt><dd>{h.data.mode === 'live' ? <Chip tone="bull">Live</Chip> : <Chip tone="warn">Demo</Chip>}</dd></div>
+                  <div className="flex items-center justify-between"><dt className="text-muted">Market database</dt><dd>{h.data.d1 === 'ok' ? <Chip tone="bull">OK</Chip> : <Chip tone="bear">{h.data.d1}</Chip>}</dd></div>
+                  <div className="flex items-center justify-between"><dt className="text-muted">Market-data token</dt><dd><Chip>{h.data.token.source}</Chip></dd></div>
+                  <div className="flex items-center justify-between"><dt className="text-muted">Live price stream</dt><dd><Chip tone={live.status === 'open' ? 'bull' : live.status === 'unavailable' ? 'bear' : 'muted'}>{live.status === 'open' ? `Streaming ${live.subscribed}` : live.status}{live.lastTick ? ` · ${ago(live.lastTick)}` : ''}</Chip></dd></div>
+                  <div className="flex items-center justify-between"><dt className="text-muted">Last snapshot</dt><dd>{h.data.snapshotAsOf ? <Chip tone={Date.now() - h.data.snapshotAsOf > 36 * 3600_000 ? 'warn' : 'bull'}>{ago(h.data.snapshotAsOf)}</Chip> : <Chip tone="warn">never</Chip>}</dd></div>
+                </dl>
+              )}
+            </div>
+          </Card>
+        </div>
+      </div>
     </div>
   );
 }
 
+function AccountSettings() {
+  const profile = useSession((s) => s.profile);
+  const [pw, setPw] = useState('');
+  const [pw2, setPw2] = useState('');
+  const [msg, setMsg] = useState<{ tone: 'bull' | 'bear'; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setMsg(null);
+    if (pw.length < 8) return setMsg({ tone: 'bear', text: 'Use at least 8 characters.' });
+    if (pw !== pw2) return setMsg({ tone: 'bear', text: 'The two passwords do not match.' });
+    setBusy(true);
+    const { error } = await sb.auth.updateUser({ password: pw });
+    setBusy(false);
+    setPw('');
+    setPw2('');
+    setMsg(error ? { tone: 'bear', text: error.message } : { tone: 'bull', text: 'Password changed. Use it next time you sign in.' });
+  };
+  return (
+    <Card id="account">
+      <SectionTitle sub="You sign in by picking your name and typing your password.">Account</SectionTitle>
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="grid size-10 place-items-center rounded-full bg-accent/15 text-sm font-bold text-accent">{initials(profile?.display_name ?? '')}</span>
+        <div><div className="font-semibold">{profile?.display_name}</div><div className="text-xs text-muted">{profile?.role === 'admin' ? 'Admin: can add people and view anyone' : 'Member'}</div></div>
+      </div>
+      <div className="mt-5 grid max-w-xl gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+        <Field label="New password"><input type="password" value={pw} onChange={(e) => setPw(e.target.value)} className={inputCls} autoComplete="new-password" /></Field>
+        <Field label="Repeat"><input type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} className={inputCls} autoComplete="new-password" /></Field>
+        <Button onClick={() => void save()} disabled={busy || !pw}>{busy ? 'Saving' : 'Change password'}</Button>
+      </div>
+      {msg && <Notice tone={msg.tone} className="mt-3 max-w-xl">{msg.text}</Notice>}
+    </Card>
+  );
+}
+
+
 function Toggle({ on, onChange, label, hint }: { on: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
   return (
-    <label className="flex min-h-11 cursor-pointer items-start gap-3 text-sm">
-      <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} className="mt-1 size-5" />
+    <label className="flex cursor-pointer items-start gap-3 py-1 text-sm">
+      <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 size-4" />
       <span>{label}{hint && <span className="mt-0.5 block text-xs text-muted">{hint}</span>}</span>
     </label>
   );
@@ -107,57 +151,29 @@ function AlertSettings() {
   const set = useUI((s) => s.setAlertPrefs);
   const perm = notifySupported() ? Notification.permission : 'unsupported';
   return (
-    <Card>
-      <SectionTitle aside={perm === 'granted' ? 'browser permission: allowed' : perm === 'denied' ? 'browser permission: blocked' : undefined}>Alerts and notifications</SectionTitle>
+    <Card id="alerts">
+      <SectionTitle sub="Saved to your account: the same on every device you sign in on.">Alerts and notifications</SectionTitle>
       <PushRow />
-      <div className="mt-4 grid gap-x-8 gap-y-2 sm:grid-cols-2">
-        <Toggle
-          on={prefs.browser && perm === 'granted'}
-          onChange={async (v) => set({ browser: v ? (await askPermission()) === 'granted' : false })}
-          label="Instant notifications while the app is open"
-          hint={perm === 'unsupported' ? 'This browser does not support notifications.' : perm === 'denied' ? 'Blocked: allow notifications for this site in the browser settings.' : 'Checked every few seconds from live prices while a tab is open (it can be in the background).'}
-        />
-        <Toggle on={prefs.sound} onChange={(sound) => set({ sound })} label="Play a sound" hint="A short beep with each new alert." />
-        <Toggle on={prefs.momentumOn} onChange={(momentumOn) => set({ momentumOn })} label="Momentum starting" hint="Any liquid stock whose trend turns up today (cloud breakout or a 2+ point score jump) on 1.3x+ normal volume, while the day move is still 0.5-6%: early, before the move is spent. At most 5 per check." />
-        <Toggle on={prefs.setups} onChange={(setups) => set({ setups })} label="Buy-setup changes" hint="A stock becomes, or stops being, a BUY SETUP in the daily snapshot; high-risk news on starred stocks." />
+      <p className="mt-4 text-sm">Always on for stocks you hold, paper-trade or star: <b>exit signal</b>, <b>weakening</b>, <b>turned strong</b>, <b>stop hit</b> and <b>target reached</b>, each with a relevance score and the next step.</p>
+      <div className="mt-3 grid gap-x-8 gap-y-1 sm:grid-cols-2">
+        <Toggle on={prefs.browser && perm === 'granted'} onChange={async (v) => set({ browser: v ? (await askPermission()) === 'granted' : false })} label="Instant notifications while the app is open"
+          hint={perm === 'unsupported' ? 'This browser does not support notifications.' : perm === 'denied' ? 'Blocked: allow notifications for this site in the browser settings.' : 'From live prices while a tab is open, even in the background.'} />
+        <Toggle on={prefs.sound} onChange={(sound) => set({ sound })} label="Play a sound" hint="A short tone with each new alert." />
+        <Toggle on={prefs.momentumOn} onChange={(momentumOn) => set({ momentumOn })} label="Momentum starting (market-wide)" hint="Liquid stocks whose trend turns up today on 1.3x+ normal volume, before the move is spent. At most 5 per check." />
+        <Toggle on={prefs.setups} onChange={(setups) => set({ setups })} label="Setup and news changes" hint="Buy-setup changes in the daily snapshot and high-risk news on your stocks." />
       </div>
       <div className="mt-4 grid gap-5 sm:grid-cols-2">
-        <NumberField label="Watchlist day move" value={prefs.dayMove} step={0.5} min={0.5} suffix="%" onChange={(dayMove) => set({ dayMove })} hint={`Alerts at ${prefs.dayMove}%, ${Math.round((prefs.dayMove * 5) / 3)}% and ${Math.round((prefs.dayMove * 8) / 3)}% either way.`} />
+        <NumberField label="Day move on your stocks" value={prefs.dayMove} step={0.5} min={0.5} suffix="%" onChange={(dayMove) => set({ dayMove })} hint={`Alerts at ${prefs.dayMove}%, ${Math.round((prefs.dayMove * 5) / 3)}% and ${Math.round((prefs.dayMove * 8) / 3)}% either way.`} />
         <NumberField label="Gain since starred" value={prefs.sinceAdded} step={1} min={1} suffix="%" onChange={(sinceAdded) => set({ sinceAdded })} hint={`Alerts at +${prefs.sinceAdded}%, +${prefs.sinceAdded * 2}%, +${prefs.sinceAdded * 4}% and -${prefs.sinceAdded}%.`} />
       </div>
-      <p className="mt-4 text-xs text-muted">The same thresholds apply to both. With the app open, alerts are instant; with it closed, the server checks every 10 minutes during market hours (GitHub's scheduler can run a few minutes late). One event gives one notification either way.</p>
-    </Card>
-  );
-}
-
-function SyncSettings() {
-  const syncId = useUI((s) => s.syncId);
-  const count = useUI((s) => s.watchlist.length);
-  const [st, setSt] = useState(syncState());
-  const [code, setCode] = useState('');
-  const [msg, setMsg] = useState('');
-  useEffect(() => onSync(() => setSt(syncState())), []);
-  const link = `${location.origin}/#sync=${syncId}`;
-  return (
-    <Card>
-      <SectionTitle aside={st.status === 'ok' ? `saved${st.lastSavedAt ? ' ' + ago(st.lastSavedAt) : ''}` : st.status === 'offline' ? 'not saved: offline' : st.status}>Watchlist sync</SectionTitle>
-      <p className="text-sm text-muted">Your watchlist ({count} stock{count === 1 ? '' : 's'}), when each was added, and alert settings are saved on the server under this private code. Open the link on another device or browser to use the same list. Anyone with the code can see and change the list, so keep it to yourself.</p>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <code className="num rounded-lg border border-line bg-surface2 px-3 py-2 text-xs">{syncId}</code>
-        <button className="min-h-10 rounded-xl border border-line px-3 text-sm font-semibold hover:bg-surface2" onClick={() => navigator.clipboard?.writeText(link).then(() => setMsg('Link copied.'))}>Copy link</button>
-      </div>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Paste a code from another device" aria-label="Sync code" className="min-h-10 w-72 max-w-full rounded-xl border border-line bg-surface2 px-3 text-sm" />
-        <button className="min-h-10 rounded-xl border border-line px-3 text-sm font-semibold hover:bg-surface2" onClick={async () => setMsg((await applyCode(code)) ? 'Using that code now.' : 'That does not look like a sync code.')}>Use code</button>
-        {msg && <span className="text-xs text-muted">{msg}</span>}
-      </div>
+      <p className="mt-4 text-xs text-muted">With the app open, alerts are instant. With it closed, the server checks every 10 minutes during market hours and once after the close (GitHub's scheduler can run a few minutes late). One event gives one notification.</p>
     </Card>
   );
 }
 
 const PUSH_TEXT: Record<PushState, string> = {
-  on: 'On for this browser. Big moves on your watchlist, momentum breakouts and new buy setups reach you even with the browser closed.',
-  off: 'Get notified on this phone or computer even when the app and browser are closed.',
+  on: 'On for this device. Alerts on your stocks reach you even with the browser closed.',
+  off: 'Get notified on this phone or computer even when the app is closed.',
   denied: 'Notifications are blocked for this site. Allow them in the browser settings, then come back.',
   unsupported: 'Not available here. Use the deployed site in Chrome, Edge or Firefox; on iPhone, first add the app to the Home Screen (iOS 16.4+).',
   not_configured: 'Not set up on the server yet (VAPID keys missing). See SETUP.md, "Push alerts".',
@@ -170,23 +186,38 @@ function PushRow() {
   }, []);
   const state = st === 'busy' || st === null ? null : st;
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/40 bg-accent/5 p-3">
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface2 p-3">
       <div className="min-w-0 flex-1">
-        <div className="text-sm font-semibold">Alerts when the browser is closed {state === 'on' && <Chip tone="bull">● on</Chip>}</div>
-        <div className="mt-0.5 text-xs text-muted">{state ? PUSH_TEXT[state] : 'Checking…'}</div>
+        <div className="text-sm font-semibold">Alerts when the app is closed {state === 'on' && <Chip tone="bull">On</Chip>}</div>
+        <div className="mt-0.5 text-xs text-muted">{state ? PUSH_TEXT[state] : 'Checking'}</div>
       </div>
       {(state === 'on' || state === 'off') && (
-        <button
-          disabled={st === 'busy'}
-          onClick={async () => {
-            setSt('busy');
-            setSt(state === 'on' ? await disablePush() : await enablePush());
-          }}
-          className={`min-h-10 rounded-xl px-4 text-sm font-semibold disabled:opacity-50 ${state === 'on' ? 'border border-line hover:bg-surface2' : 'bg-accent text-black'}`}
-        >
+        <Button variant={state === 'on' ? 'ghost' : 'primary'} disabled={st === 'busy'} onClick={async () => { setSt('busy'); setSt(state === 'on' ? await disablePush() : await enablePush()); }}>
           {state === 'on' ? 'Turn off' : 'Turn on'}
-        </button>
+        </Button>
       )}
     </div>
+  );
+}
+
+function McpSettings() {
+  const url = `${location.origin.includes('localhost') ? 'https://ichimoku.hcubist.com' : location.origin}/api/mcp`;
+  const [copied, setCopied] = useState(false);
+  return (
+    <Card id="mcp">
+      <SectionTitle sub="Ask Claude, ChatGPT, Cursor or any MCP client about setups, a stock or your holdings, using the same numbers as this app. Read only: it never places orders.">AI assistants (MCP)</SectionTitle>
+      <Field label="Server URL (Streamable HTTP, no sign-in needed)">
+        <div className="flex gap-2">
+          <input readOnly value={url} onFocus={(e) => e.target.select()} className={cx(inputCls, 'font-mono text-xs')} aria-label="MCP server URL" />
+          <Button onClick={() => navigator.clipboard?.writeText(url).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}>{copied ? Icons.check : Icons.copy}{copied ? 'Copied' : 'Copy'}</Button>
+        </div>
+      </Field>
+      <ol className="mt-4 list-decimal space-y-1 pl-5 text-sm text-muted">
+        <li><b className="text-fg">Claude</b>: Settings, Connectors, Add custom connector, paste the URL.</li>
+        <li><b className="text-fg">ChatGPT</b>: Settings, Connectors (developer mode), Create, paste the URL.</li>
+        <li><b className="text-fg">Cursor / others</b>: add an MCP server of type "http" with this URL.</li>
+      </ol>
+      <p className="mt-3 text-xs text-muted">Useful tools: top_buys (what to buy now, ranked by odds), portfolio_review (paste your holdings for health and next steps), analyze_stock, check_position, fno_setups, market_overview. If the connector shows an old icon, remove and add it again.</p>
+    </Card>
   );
 }

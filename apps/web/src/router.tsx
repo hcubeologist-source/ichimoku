@@ -1,84 +1,252 @@
-import { useEffect } from 'react';
-import { Link, Outlet, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, Outlet, createRootRoute, createRoute, createRouter, lazyRouteComponent, useNavigate, useRouterState } from '@tanstack/react-router';
 import { ModeBadge, ReconnectBanner } from './components';
-import { Desk } from './Desk';
-import { Fno } from './Fno';
-import { Lab } from './Lab';
+import { useMarket, useSnapshot } from './data';
+
+import { Login } from './Login';
 import { AlertEngine, Bell } from './Notifications';
-import { News } from './News';
-import { Portfolio } from './Portfolio';
-import { Scanner } from './Scanner';
-import { Settings } from './Settings';
-import { Stock } from './Stock';
+import { initials } from './initials';
 import { useUI } from './store';
-import { Icons } from './ui';
+import { signOut, useIsAdmin, useSession } from './supabase';
+import { forgetPush } from './push';
+import { stopUserSync } from './userdata';
+import { Icons, Skeleton, cx } from './ui';
 
-const NAV = [
-  { to: '/', label: 'Desk', icon: Icons.desk },
-  { to: '/scanner', label: 'Scanner', icon: Icons.scanner },
-  { to: '/fno', label: 'F&O', icon: Icons.fno },
-  { to: '/news', label: 'News', icon: Icons.news },
-  { to: '/portfolio', label: 'Paper', icon: Icons.portfolio },
-  { to: '/lab', label: 'Lab', icon: Icons.lab },
-  { to: '/settings', label: 'Settings', icon: Icons.settings },
-] as const;
+interface NavItem {
+  to: '/' | '/scanner' | '/fno' | '/news' | '/portfolio' | '/paper' | '/watchlist' | '/alerts' | '/people' | '/settings';
+  label: string;
+  icon: React.JSX.Element;
+  admin?: boolean;
+}
+const GROUPS: { title: string; items: NavItem[] }[] = [
+  { title: 'Markets', items: [
+    { to: '/', label: 'Dashboard', icon: Icons.desk },
+    { to: '/scanner', label: 'Scanner', icon: Icons.scanner },
+    { to: '/fno', label: 'F&O', icon: Icons.fno },
+    { to: '/news', label: 'News', icon: Icons.news },
+  ] },
+  { title: 'My desk', items: [
+    { to: '/portfolio', label: 'Portfolio', icon: Icons.portfolio },
+    { to: '/paper', label: 'Paper trades', icon: Icons.paper },
+    { to: '/watchlist', label: 'Watchlist', icon: Icons.watch },
+    { to: '/alerts', label: 'Alerts', icon: Icons.alerts },
+  ] },
+  { title: 'Account', items: [
+    { to: '/people', label: 'People', icon: Icons.people, admin: true },
+    { to: '/settings', label: 'Settings', icon: Icons.settings },
+  ] },
+];
+const MOBILE: NavItem['to'][] = ['/', '/scanner', '/portfolio', '/watchlist', '/alerts'];
 
-const linkCls = '[&.active]:bg-surface2 [&.active]:text-fg text-muted hover:text-fg';
+const linkCls = 'text-muted hover:bg-surface2 hover:text-fg [&.active]:bg-accent/10 [&.active]:text-fg';
+
+function NavList({ onNavigate }: { onNavigate?: () => void }) {
+  const admin = useIsAdmin();
+  return (
+    <nav aria-label="Primary" className="space-y-5">
+      {GROUPS.map((g) => (
+        <div key={g.title}>
+          <div className="label mb-1.5 px-3 !text-[10px]">{g.title}</div>
+          <div className="flex flex-col gap-0.5">
+            {g.items.filter((n) => !n.admin || admin).map((n) => (
+              <Link key={n.to} to={n.to} onClick={onNavigate} activeOptions={{ exact: n.to === '/' }} className={cx('flex min-h-9 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors', linkCls)}>{n.icon}{n.label}</Link>
+            ))}
+          </div>
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+/** Jump to any scanned stock by symbol or name (press / to focus). */
+function GlobalSearch() {
+  const snap = useSnapshot();
+  const navigate = useNavigate();
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
+  const [hi, setHi] = useState(0);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (e.key === '/' && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement)) {
+        e.preventDefault();
+        ref.current?.focus();
+      }
+    };
+    document.addEventListener('keydown', k);
+    return () => document.removeEventListener('keydown', k);
+  }, []);
+  const hits = useMemo(() => {
+    const s = q.trim().toUpperCase();
+    const rows = snap.data?.rows ?? [];
+    if (!s) return [];
+    return [...rows.filter((r) => r.sym.startsWith(s)), ...rows.filter((r) => !r.sym.startsWith(s) && r.name.toUpperCase().includes(s))].slice(0, 8);
+  }, [q, snap.data]);
+  const go = (key: string) => {
+    setQ('');
+    setOpen(false);
+    ref.current?.blur();
+    void navigate({ to: '/stock/$key', params: { key } });
+  };
+  return (
+    <div className="relative w-full max-w-md">
+      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted">{Icons.search}</span>
+      <input ref={ref} value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); setHi(0); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(hits.length - 1, h + 1)); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(0, h - 1)); }
+          else if (e.key === 'Enter' && hits[hi]) go(hits[hi]!.key);
+          else if (e.key === 'Escape') ref.current?.blur();
+        }}
+        placeholder="Search stocks" aria-label="Search stocks"
+        className="h-9 w-full rounded-lg border border-line bg-surface2 pl-9 pr-10 text-sm outline-none placeholder:text-muted focus:border-accent" />
+      <kbd className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded border border-line px-1.5 text-[10px] text-muted sm:block">/</kbd>
+      {open && hits.length > 0 && (
+        <ul className="absolute z-40 mt-1 w-full overflow-hidden rounded-lg border border-line bg-surface shadow-2xl">
+          {hits.map((r, i) => (
+            <li key={r.key}>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => go(r.key)} className={cx('flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm', i === hi ? 'bg-surface2' : 'hover:bg-surface2')}>
+                <span className="min-w-0 truncate"><b>{r.sym}</b> <span className="text-muted">{r.name}</span></span>
+                <span className="num shrink-0 text-xs text-muted">{r.ex}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function UserMenu() {
+  const profile = useSession((s) => s.profile);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    document.addEventListener('mousedown', h);
+    return () => document.removeEventListener('mousedown', h);
+  }, [open]);
+  if (!profile) return null;
+  return (
+    <div ref={ref} className="relative">
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label="Account menu" className="flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-surface2">
+        <span className="grid size-8 place-items-center rounded-full bg-accent/15 text-xs font-bold text-accent">{initials(profile.display_name)}</span>
+        <span className="hidden text-left text-sm leading-tight xl:block"><span className="block font-medium">{profile.display_name}</span><span className="block text-[11px] text-muted">{profile.role === 'admin' ? 'Admin' : 'Member'}</span></span>
+      </button>
+      {open && (
+        <div className="absolute right-0 z-50 mt-2 w-56 overflow-hidden rounded-lg border border-line bg-surface shadow-2xl">
+          <div className="border-b border-line px-3 py-2.5 text-sm"><div className="font-semibold">{profile.display_name}</div><div className="text-xs text-muted">{profile.role === 'admin' ? 'Admin' : 'Member'}</div></div>
+          <Link to="/settings" onClick={() => setOpen(false)} className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-surface2">{Icons.settings}Settings</Link>
+          <button type="button" onClick={async () => { setOpen(false); await forgetPush(); stopUserSync(true); await signOut(); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-bear hover:bg-surface2">{Icons.logout}Sign out</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ViewAsBanner() {
+  const viewAs = useSession((s) => s.viewAs);
+  const set = useSession((s) => s.setViewAs);
+  if (!viewAs) return null;
+  return (
+    <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-warn/40 bg-warn/10 px-4 py-2 text-sm">
+      <span className="flex items-center gap-2">{Icons.eye}Viewing <b>{viewAs.name}</b>: Portfolio, Paper trades, Watchlist and Alerts show their data, read only.</span>
+      <button type="button" onClick={() => set(null)} className="rounded-md border border-line bg-surface px-2.5 py-1 text-xs font-semibold">Back to my data</button>
+    </div>
+  );
+}
+
+function MarketPill() {
+  const m = useMarket();
+  return (
+    <span className="hidden items-center gap-1.5 rounded-md border border-line px-2 py-1 text-xs font-medium text-muted md:inline-flex">
+      <span aria-hidden className={cx('size-1.5 rounded-full', m.known ? (m.open ? 'bg-bull' : 'bg-muted') : 'bg-warn')} />
+      {m.known ? (m.open ? 'Market open' : 'Market closed') : 'Checking market'}
+    </span>
+  );
+}
 
 function Shell() {
   const theme = useUI((s) => s.settings.theme);
   const setSettings = useUI((s) => s.setSettings);
+  const ready = useSession((s) => s.ready);
+  const session = useSession((s) => s.session);
+  const [drawer, setDrawer] = useState(false);
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  useEffect(() => setDrawer(false), [path]);
   useEffect(() => {
     document.documentElement.classList.toggle('light', theme === 'light');
-    document.querySelector('meta[name=theme-color]')?.setAttribute('content', theme === 'light' ? '#f5f5f7' : '#000000');
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', theme === 'light' ? '#f5f6f8' : '#0b0d10');
   }, [theme]);
+  if (!ready) return <div className="grid min-h-screen place-items-center"><Skeleton className="h-10 w-40" /></div>;
+  if (!session) return <Login />;
+  const all = GROUPS.flatMap((g) => g.items);
   return (
     <div className="min-h-screen lg:grid lg:grid-cols-[15rem_1fr]">
-      <aside className="hidden border-r border-line bg-surface lg:flex lg:flex-col lg:p-4" aria-label="Sidebar">
-        <div className="mb-6 flex items-center gap-2 px-2">
-          <img src="/favicon.svg" alt="" className="size-8 rounded-lg" />
-          <span className="flex-1 font-semibold tracking-tight">Ichimoku</span>
-          <Bell align="left" />
-        </div>
-        <nav aria-label="Primary" className="flex flex-col gap-1">
-          {NAV.map((n) => (
-            <Link key={n.to} to={n.to} activeOptions={{ exact: n.to === '/' }} className={`flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium ${linkCls}`}>{n.icon}{n.label}</Link>
-          ))}
-        </nav>
-        <div className="mt-auto space-y-3 px-1 pt-6">
+      <aside className="sticky top-0 hidden h-screen flex-col border-r border-line bg-surface lg:flex" aria-label="Sidebar">
+        <Link to="/" className="flex h-14 items-center gap-2.5 border-b border-line px-5">
+          <img src="/favicon.svg" alt="" className="size-7 rounded-lg" />
+          <span className="font-semibold tracking-tight">Ichimoku Desk</span>
+        </Link>
+        <div className="flex-1 overflow-y-auto px-3 py-4"><NavList /></div>
+        <div className="space-y-2 border-t border-line px-4 py-3">
           <ModeBadge />
-          <button onClick={() => setSettings({ theme: theme === 'dark' ? 'light' : 'dark' })} className="flex min-h-11 w-full items-center gap-2 rounded-xl border border-line px-3 text-sm text-muted hover:text-fg" aria-label="Toggle theme">
-            {theme === 'dark' ? Icons.sun : Icons.moon}{theme === 'dark' ? 'Light mode' : 'Dark mode'}
-          </button>
           <p className="text-[11px] leading-snug text-muted">Decision support only. You confirm every trade. Not investment advice.</p>
         </div>
       </aside>
 
-      <div className="flex min-w-0 flex-col pb-20 lg:pb-0">
-        <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-line bg-bg/90 px-4 py-2.5 backdrop-blur lg:hidden">
-          <span className="flex items-center gap-2 font-semibold tracking-tight"><img src="/favicon.svg" alt="" className="size-7 rounded-md" />Ichimoku</span>
-          <div className="flex items-center gap-1">
-            <ModeBadge />
+      <div className="flex min-w-0 flex-col pb-16 lg:pb-0">
+        <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-bg/90 px-3 backdrop-blur sm:px-5">
+          <button type="button" onClick={() => setDrawer(true)} aria-label="Open menu" className="grid size-9 place-items-center rounded-lg text-muted hover:bg-surface2 lg:hidden">{Icons.menu}</button>
+          <Link to="/" className="lg:hidden"><img src="/favicon.svg" alt="Ichimoku Desk" className="size-7 rounded-lg" /></Link>
+          <GlobalSearch />
+          <div className="ml-auto flex items-center gap-1.5">
+            <MarketPill />
+            <button type="button" onClick={() => setSettings({ theme: theme === 'dark' ? 'light' : 'dark' })} aria-label="Toggle theme" className="grid size-9 place-items-center rounded-lg text-muted hover:bg-surface2 hover:text-fg">{theme === 'dark' ? Icons.sun : Icons.moon}</button>
             <Bell />
-            <button onClick={() => setSettings({ theme: theme === 'dark' ? 'light' : 'dark' })} aria-label="Toggle theme" className="grid size-11 place-items-center rounded-xl text-muted">{theme === 'dark' ? Icons.sun : Icons.moon}</button>
+            <UserMenu />
           </div>
         </header>
+        <ViewAsBanner />
         <ReconnectBanner />
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6 sm:py-7"><Outlet /></main>
+        <main className="mx-auto w-full max-w-[1400px] flex-1 px-3 py-5 sm:px-6 sm:py-6"><Outlet /></main>
         <AlertEngine />
       </div>
 
-      <nav aria-label="Primary mobile" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-7 border-t border-line bg-bg/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
-        {NAV.map((n) => (
-          <Link key={n.to} to={n.to} activeOptions={{ exact: n.to === '/' }} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${linkCls} [&.active]:bg-transparent`}>{n.icon}{n.label}</Link>
-        ))}
+      {drawer && (
+        <div className="fixed inset-0 z-50 bg-black/60 lg:hidden" onMouseDown={(e) => e.target === e.currentTarget && setDrawer(false)}>
+          <div className="h-full w-72 overflow-y-auto border-r border-line bg-surface px-3 py-4">
+            <div className="mb-4 flex items-center gap-2.5 px-2"><img src="/favicon.svg" alt="" className="size-7 rounded-lg" /><span className="font-semibold">Ichimoku Desk</span></div>
+            <NavList onNavigate={() => setDrawer(false)} />
+          </div>
+        </div>
+      )}
+
+      <nav aria-label="Primary mobile" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
+        {MOBILE.map((to) => {
+          const n = all.find((x) => x.to === to)!;
+          return <Link key={to} to={to} activeOptions={{ exact: to === '/' }} className="flex min-h-14 flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-muted [&.active]:text-accent">{n.icon}{n.label === 'Paper trades' ? 'Paper' : n.label}</Link>;
+        })}
       </nav>
     </div>
   );
 }
 
 const root = createRootRoute({ component: Shell });
-const page = <const P extends string>(path: P, component: () => React.JSX.Element) => createRoute({ getParentRoute: () => root, path, component });
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const page = <const P extends string>(path: P, component: any) => createRoute({ getParentRoute: () => root, path, component });
+const Desk = lazyRouteComponent(() => import('./Desk'), 'Desk');
+const Scanner = lazyRouteComponent(() => import('./Scanner'), 'Scanner');
+const Fno = lazyRouteComponent(() => import('./Fno'), 'Fno');
+const Stock = lazyRouteComponent(() => import('./Stock'), 'Stock');
+const Settings = lazyRouteComponent(() => import('./Settings'), 'Settings');
+const News = lazyRouteComponent(() => import('./News'), 'News');
+const Portfolio = lazyRouteComponent(() => import('./Book'), 'Portfolio');
+const Paper = lazyRouteComponent(() => import('./Book'), 'Paper');
+const Watchlist = lazyRouteComponent(() => import('./MyLists'), 'Watchlist');
+const AlertsPage = lazyRouteComponent(() => import('./MyLists'), 'AlertsPage');
+const People = lazyRouteComponent(() => import('./People'), 'People');
 
 const routeTree = root.addChildren([
   page('/', Desk),
@@ -87,8 +255,11 @@ const routeTree = root.addChildren([
   page('/stock/$key', Stock),
   page('/settings', Settings),
   page('/news', News),
-  page('/lab', Lab),
   page('/portfolio', Portfolio),
+  page('/paper', Paper),
+  page('/watchlist', Watchlist),
+  page('/alerts', AlertsPage),
+  page('/people', People),
 ]);
 
 export const router = createRouter({ routeTree });

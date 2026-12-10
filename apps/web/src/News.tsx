@@ -5,7 +5,7 @@ import { assessNews, chunk, effectiveVerdict, mergeNews, newsPulse, type NewsAss
 import { ApiError, ERROR_TEXT, api } from './api';
 import { useSnapshot } from './data';
 import { BAND_LABEL, ago } from './format';
-import { usePaper } from './paperStore';
+import { useMyStocks } from './positions';
 import { VerdictChip } from './PlanCard';
 import { useUI } from './store';
 import { Card, Chip, Empty, SectionTitle, Skeleton } from './ui';
@@ -80,7 +80,7 @@ export function News() {
   const snap = useSnapshot();
   const watchlist = useUI((s) => s.watchlist);
   const userChecks = useUI((s) => s.settings.userChecksEvents);
-  const paper = usePaper((s) => s.trades);
+  const myStocks = useMyStocks();
   const [scope, setScope] = useState<Scope>('ALL');
   const [impact, setImpact] = useState<ImpactF>('ALL');
   const [hideLow, setHideLow] = useState(true);
@@ -91,7 +91,7 @@ export function News() {
   const plans = snap.data?.plans ?? [];
   const rowOf = useMemo(() => new Map(rows.map((r) => [r.key, r])), [rows]);
   const verdictOf = useMemo(() => new Map(plans.map((p) => [p.key, effectiveVerdict(p, userChecks)])), [plans, userChecks]);
-  const paperKeys = useMemo(() => new Set(paper.filter((t) => t.status === 'OPEN' || t.status === 'PENDING').map((t) => t.key)), [paper]);
+  const paperKeys = useMemo(() => new Set(myStocks.items.filter((i) => i.real || i.paper).map((i) => i.b.row.key)), [myStocks.items]);
   const setupKeys = useMemo(() => plans.filter((p) => verdictOf.get(p.key) !== 'NO_TRADE').sort((a, b) => b.rank - a.rank).map((p) => p.key), [plans, verdictOf]);
 
   // Coverage: your stocks (one personal batch) + the market (most traded and strongest bullish: identical for every visitor, so cached once).
@@ -151,11 +151,11 @@ export function News() {
     const v = verdictOf.get(n.key);
     return (
       <>
-        {watchlist.includes(n.key) && <Chip tone="accent">★ watchlist</Chip>}
-        {paperKeys.has(n.key) && <Chip tone="accent">📄 paper</Chip>}
+        {watchlist.includes(n.key) && <Chip tone="accent">Watchlist</Chip>}
+        {paperKeys.has(n.key) && <Chip tone="accent">Holding</Chip>}
         {v && v !== 'NO_TRADE' && <VerdictChip v={v} />}
         {r && <Chip title="Ichimoku band on the last close">{BAND_LABEL[r.band]} {r.score}/7</Chip>}
-        {r && n.a.impact !== 'NEUTRAL' && (r.score >= 4) === (n.a.impact === 'BULLISH') && r.score !== 0 && Math.abs(r.score) >= 4 && <Chip tone={n.a.impact === 'BULLISH' ? 'bull' : 'bear'} title="Headline direction agrees with the Ichimoku trend">✔ agrees with chart</Chip>}
+        {r && n.a.impact !== 'NEUTRAL' && (r.score >= 4) === (n.a.impact === 'BULLISH') && r.score !== 0 && Math.abs(r.score) >= 4 && <Chip tone={n.a.impact === 'BULLISH' ? 'bull' : 'bear'} title="Headline direction agrees with the Ichimoku trend">Agrees with chart</Chip>}
       </>
     );
   };
