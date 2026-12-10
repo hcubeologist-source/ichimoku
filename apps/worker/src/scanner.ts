@@ -50,6 +50,9 @@ export function mergeSnapshot(existing: Stored | null, incoming: Stored): Stored
   return { ...incoming, ...extras, rows: [...byKey.values()], complete: sameDayComplete ? existing.complete : false };
 }
 
+/** The trading session the rows are from: the newest bar date across them. */
+export const snapshotDate = (s: { rows: readonly { date?: string }[] }): string | null => s.rows.reduce<string | null>((m, r) => (r.date && (!m || r.date > m) ? r.date : m), null);
+
 export const scanner = new Hono<AppEnv>();
 
 /**
@@ -90,7 +93,16 @@ internal.post('/ingest', async (c) => {
     regime: body.regime ?? undefined, evidence: body.evidence ?? undefined, plans: Array.isArray(body.plans) ? body.plans : undefined,
     news: Array.isArray(body.news) ? body.news.filter((n) => n && typeof n.title === 'string' && typeof n.key === 'string').slice(0, 300) : undefined };
   await c.env.DB.prepare(CREATE).run(); // self-healing: no manual migration needed
-  const merged = mergeSnapshot(await readSnapshot(c.env.DB), incoming);
+  const existing = await readSnapshot(c.env.DB);
+  // Never let a bad run replace a good snapshot: a complete publish must not go back in date or lose a big share of
+  // the stocks. (?force=1 for a deliberate rebuild.)
+  if (incoming.complete && existing?.complete && c.req.query('force') !== '1') {
+    const was = snapshotDate(existing);
+    const now = snapshotDate(incoming);
+    if (was && now && now < was) return c.json({ error: 'older_than_current', current: was, incoming: now }, 409);
+    if (existing.rows.length >= 200 && incoming.rows.length < existing.rows.length * 0.85) return c.json({ error: 'too_few_rows', current: existing.rows.length, incoming: incoming.rows.length }, 409);
+  }
+  const merged = mergeSnapshot(existing, incoming);
   const value = JSON.stringify(merged);
   if (value.length > MAX_BYTES) return c.json({ error: 'too_large', bytes: value.length }, 413);
   await c.env.DB.prepare('INSERT INTO blobs (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at = ?3')
@@ -100,5 +112,20 @@ internal.post('/ingest', async (c) => {
   await c.env.DB.prepare('INSERT INTO blobs (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at = ?3')
     .bind('keys', JSON.stringify(merged.rows.map((r) => r.key)), Date.now())
     .run();
+  // A tiny summary for the health check and the pipeline's "already published?" test (no 1 MB parse).
+  await c.env.DB.prepare('INSERT INTO blobs (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at = ?3')
+    .bind('meta', JSON.stringify({ asof: merged.asof, date: snapshotDate(merged), rows: merged.rows.length, complete: merged.complete }), Date.now())
+    .run();
   return c.json({ ok: true, rows: merged.rows.length, dropped: body.rows.length - rows.length, complete: merged.complete });
 });
+
+/** Summary written at every ingest: { asof, date, rows, complete }. Null before the first publish. */
+export async function readMeta(db?: D1Database): Promise<{ asof: number; date: string | null; rows: number; complete: boolean } | null> {
+  if (!db) return null;
+  try {
+    const r = await db.prepare('SELECT value FROM blobs WHERE key = ?').bind('meta').first<{ value: string }>();
+    return r ? JSON.parse(r.value) : null;
+  } catch {
+    return null;
+  }
+}

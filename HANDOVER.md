@@ -170,6 +170,13 @@ Key verified Upstox facts: Analytics Token is read-only, 1 year, no static IP, e
 
 - **Day P&L for new shares (2026-12-11):** shares bought in the current session (or after it) start from the price paid (`boughtToday`, date >= session), older shares from the previous close. Session = the quote session, else the clock fallback `sessionDate.ts`. Tests in holdings.test.ts.
 
+## Daily run hardening, admin-only backend info (2026-12-11)
+- **Why the run was slow:** the Actions candle cache was never saved. `npm run -w packages/pipeline` runs from the package folder, so the relative `.cache` was `packages/pipeline/.cache`, not the folder the workflow caches (repo list of caches had only npm and gitleaks). Every run refetched ~1,600 stocks' history (`refetched: 1200` in stats, `toppedUp: 0`). `cli.ts` now uses the repo-root `.cache` (logs "candle cache: N stocks loaded"), the workflow uses `actions/cache/restore` + `actions/cache/save` with `if: always()` (a failed or timed-out run keeps its progress), `timeout-minutes: 50`, and progress is logged every 100 stocks. Expect the next run after one warm-up to take a few minutes (top-up uses the live OHLC bar, no history calls).
+- **Schedule:** 17:05, 18:00, 19:30, 22:00 IST (Mon-Fri) plus Sunday 09:00 IST full refetch. Scheduled runs pass `--if-needed`: they exit at once when `/api/health` `snapshotDate` already holds `expectedSession` (core `time.ts`, holidays from Upstox). Manual runs always run.
+- **Guards:** ingest returns 409 when a complete publish goes back in date or drops below 85% of the stored rows (`?force=1` overrides). Ingest writes a small `meta` blob; health returns `snapshotDate`, `snapshotComplete`, `snapshotRows`. Run summary (GITHUB_STEP_SUMMARY) lists stage times.
+- **Who sees what:** everyone gets `DataBanner` ("Scores are out of date ...") when the snapshot is older than `snapshotStaleness` allows (provider session caps it, so holidays never warn falsely). Admin only: Partial snapshot / freshness chips, Live-data badge, Upstox reconnect banner, "run the GitHub Action" hints, Settings "Data and connection". Others get "The daily scores are being prepared" when there is no snapshot.
+- CI had been failing on lint because scratch scripts in `.cache` were tracked; untracked now and eslint ignores `.cache`.
+
 ## Immediate next steps
 1. Owner pushes latest commits; Pages redeploys. Then do the Supabase owner to-do above.
 2. Owner runs Actions > Daily snapshot. Verify the pipeline against real data. Things to confirm and fix from logs: does batch quote `live_ohlc` hold the final daily bar after close (top-up path), are Upstox candles already split-adjusted (log lines `SYMBOL: gaps ... applied= skipped=`), ingest returns ok, `/api/health` `snapshotAsOf` set.

@@ -1,7 +1,13 @@
 name: Daily snapshot
 on:
   schedule:
-    - cron: '30 11 * * 1-5' # 17:00 IST, Mon-Fri, after the closing auction and data settle
+    # GitHub delays or drops single scheduled runs, so the run is scheduled several times each evening (UTC). Each
+    # attempt first checks (--if-needed) whether the snapshot already holds the latest session and exits if so.
+    - cron: '35 11 * * 1-5' # 17:05 IST
+    - cron: '30 12 * * 1-5' # 18:00 IST
+    - cron: '0 14 * * 1-5'  # 19:30 IST
+    - cron: '30 16 * * 1-5' # 22:00 IST
+    - cron: '30 3 * * 0'    # Sunday 09:00 IST: full history refetch
   workflow_dispatch:
     inputs:
       full:
@@ -14,16 +20,17 @@ concurrency: pipeline
 jobs:
   snapshot:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    # A stuck run must die so the next scheduled attempt can retry (it resumes from the saved candle cache).
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - name: Restore candle cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
-          path: .cache
+          path: .cache/candles.json.gz
           key: candles-${{ github.run_id }}
           restore-keys: candles-
       - name: Run pipeline
@@ -31,7 +38,14 @@ jobs:
           UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
           INGEST_URL: ${{ secrets.INGEST_URL }}
           INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
-        run: npm run run -w packages/pipeline -- ${{ (inputs.full || github.event.schedule == '30 11 * * 0') && '--full' || '' }}
+        run: npm run run -w packages/pipeline -- ${{ (inputs.full || github.event.schedule == '30 3 * * 0') && '--full' || '' }} ${{ github.event_name == 'schedule' && github.event.schedule != '30 3 * * 0' && '--if-needed' || '' }}
+      - name: Save candle cache
+        # Even when the run fails or times out: the history fetched so far is kept and the next attempt resumes from it.
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/candles.json.gz
+          key: candles-${{ github.run_id }}
       - name: Push trend-health alerts on the new closes
         if: success()
         continue-on-error: true

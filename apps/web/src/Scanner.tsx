@@ -8,6 +8,7 @@ import { useMarket, useQuoteMap, useSnapshot } from './data';
 import { ago, rupees } from './format';
 import { SCAN_SORTS, baseFilter, buildScan, sortScan, stageMatch, type ScanRow, type ScanSort, type StageFilter } from './scan';
 import { DEFAULT_FILTERS, useUI } from './store';
+import { useIsAdmin } from './supabase';
 import { Chip, Info, MobileSort, Segmented, SortHead, Tabs, useSort } from './table';
 import { cx } from './ui';
 
@@ -262,13 +263,16 @@ function SkeletonList() {
 }
 
 function EmptyNoSnapshot({ reason, onRetry }: { reason?: string; onRetry: () => void }) {
+  const admin = useIsAdmin();
   return (
     <div className="space-y-2 rounded-xl border border-line p-4">
       <h2 className="text-lg font-semibold">No scanner data yet</h2>
       <p className="text-sm text-muted">
-        {reason === 'database_not_bound'
-          ? 'The database is not connected to this deployment. Create the free D1 database and bind it (see docs/DEPLOYMENT.md).'
-          : 'The daily pipeline has not published a snapshot. Run the "Daily snapshot" GitHub Action once (it needs the Upstox Analytics Token).'}
+        {!admin
+          ? 'The daily scores are being prepared. Please check back shortly.'
+          : reason === 'database_not_bound'
+            ? 'The database is not connected to this deployment. Create the free D1 database and bind it (see docs/DEPLOYMENT.md).'
+            : 'The daily pipeline has not published a snapshot. Run the "Daily snapshot" GitHub Action once (it needs the Upstox Analytics Token).'}
       </p>
       <button onClick={onRetry} className="min-h-11 rounded-xl border border-line px-4">Check again</button>
     </div>

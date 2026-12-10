@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, api } from './api';
 import { useEffect, useMemo, useState } from 'react';
-import { withPrevClose, type Candle, type Evidence, type ExpectationAccuracy, type NewsItem, type Quote, type RegimeResult, type SnapshotRow, type TradePlan } from '@ichimoku/core';
+import { snapshotStaleness, withPrevClose, type Candle, type Evidence, type ExpectationAccuracy, type NewsItem, type Quote, type RegimeResult, type SnapshotRow, type TradePlan } from '@ichimoku/core';
 import { useFeedKeys, useLive } from './live';
 
 export type FeedNews = NewsItem & { key: string; sym: string };
@@ -108,7 +108,7 @@ export function useAllQuotes(enabled = true) {
         if (!(ltp! > 0)) return;
         m.set(key, { key, ltp: ltp!, prevClose: pc ?? null, change: pc ? ltp! - pc : null, changePct: pc ? ((ltp! - pc) / pc) * 100 : null, open: o ?? null, high: h ?? null, low: l ?? null, volume: v ?? null, ts: a.asof, receivedAt: a.asof, session: a.d });
       });
-      return { map: m, asof: a.asof, stale: !!a.stale };
+      return { map: m, asof: a.asof, stale: !!a.stale, session: a.d };
     },
   });
 }
@@ -207,3 +207,18 @@ export const candlesQuery = (key: string, days = 400) => ({
   retry: false as const,
 });
 export const useCandles = (key: string, days = 400) => useQuery(candlesQuery(key, days));
+
+/**
+ * Is the daily scores snapshot out of date? Compared with the session it should hold by now (see core
+ * `snapshotStaleness`); the provider's own latest session caps it so a holiday never raises a false warning.
+ */
+export function useDataStatus() {
+  const snap = useSnapshot();
+  const all = useAllQuotes(!!snap.data);
+  return useMemo(() => {
+    if (!snap.data) return { known: false as const, stale: false, snapshotDate: null as string | null, expected: '' };
+    const date = snap.data.rows.reduce<string | null>((m, r) => (r.date && (!m || r.date > m) ? r.date : m), null);
+    const s = snapshotStaleness(date, Date.now(), { quoteSession: all.data?.session });
+    return { known: true as const, ...s };
+  }, [snap.data, all.data?.session, Math.floor(Date.now() / 60_000)]);
+}

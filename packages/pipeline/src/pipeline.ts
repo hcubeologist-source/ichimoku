@@ -57,6 +57,15 @@ export async function runPipeline(d: Deps) {
   const { client, store, log } = d;
   const now = d.now();
   const today = istDate(now);
+  const startedAt = Date.now();
+  const timings: Record<string, number> = {};
+  let lapAt = Date.now();
+  const lap = (name: string) => {
+    const t = Date.now();
+    timings[name] = Math.round((t - lapAt) / 1000);
+    log(`time ${name}: ${timings[name]}s`);
+    lapAt = t;
+  };
   const stats = { instruments: 0, quoted: 0, backfilled: 0, toppedUp: 0, refetched: 0, failed: 0, adjusted: 0, skippedNoHistory: 0, skippedIlliquid: 0 };
 
   const master = await d.loadMaster();
@@ -76,6 +85,7 @@ export async function runPipeline(d: Deps) {
   }
   stats.quoted = quotes.size;
   log(`quotes: ${quotes.size}`);
+  lap('universe+quotes');
   const prior = (i: Instrument) => {
     const q = quotes.get(i.key);
     return q ? q.ltp * (q.live?.volume ?? 0) : -1;
@@ -154,6 +164,7 @@ export async function runPipeline(d: Deps) {
       if ((e as Error).name === 'TokenInvalidError' || /401/.test((e as Error).message)) throw e; // fatal: stop early
     } finally {
       done++;
+      if (done % 100 === 0) log(`progress: ${done}/${order.length} stocks, ${Math.round((Date.now() - startedAt) / 1000)}s`);
     }
   };
 
@@ -170,6 +181,7 @@ export async function runPipeline(d: Deps) {
     }
   };
   await Promise.all(Array.from({ length: d.opts.concurrency ?? 8 }, worker));
+  lap('history+rows');
 
   // Market context, evidence and trade plans are computed once here (they need candle history the browser never gets).
   const idx = async (key: string) => client.dailyCandles(key, from, today, { priority: Priority.BACKFILL }).then((c) => dropPartial(c, now)).catch(() => undefined);
@@ -213,6 +225,7 @@ export async function runPipeline(d: Deps) {
   }
   for (const r of all) if (r.fo && r.score <= -2) r.expS = shortExpectation(shortByKey.get(r.key) ?? [], pooledShort);
   log(`f&o: ${foMap.size} contracts, ${all.filter((r) => r.fo).length} in the scan, ${pooledShort.length} short-side trades`);
+  lap('regime+evidence+f&o');
   const accuracy = expectationAccuracy(tradesByKey);
   if (accuracy) log(`expectation accuracy (out of sample, ${accuracy.n} signals): reached expected gain ${(accuracy.reachedGain * 100).toFixed(0)}%, by expected date ${(accuracy.reachedByDate * 100).toFixed(0)}%, median error ${accuracy.medianErrorPts} pts, top third ${accuracy.topThirdGain}% vs bottom third ${accuracy.bottomThirdGain}%`);
 
@@ -264,6 +277,7 @@ export async function runPipeline(d: Deps) {
     }
     if (plan) plans.push({ ...plan, evidence: null }); // pooled evidence is shipped once, not per plan
   }
+  lap('news+plans');
   const symOf = new Map(all.map((r) => [r.key, r.sym]));
   const feed: FeedNews[] = [];
   for (const [key, n] of newsByKey) for (const it of n.items) feed.push({ ...it, key, sym: symOf.get(key) ?? key, summary: it.summary?.slice(0, 280), thumbnail: undefined });
@@ -271,6 +285,7 @@ export async function runPipeline(d: Deps) {
   log(`intel lookups: ${intelCalls}`);
   log(`plans: ${plans.length} (${plans.filter((p) => p.verdict === 'BUY_SETUP').length} BUY SETUP)`);
   await d.publish({ asof: d.now(), rows: all, complete: true, progress: { done, total: order.length }, stats: { ...stats }, regime, evidence: { pooled: evidence, accuracy }, plans, news: feed.slice(0, 250) });
+  lap('publish');
   log(`done: ${rows.size} rows; ${JSON.stringify(stats)}`);
-  return { rows: [...rows.values()], stats };
+  return { rows: [...rows.values()], stats, timings };
 }

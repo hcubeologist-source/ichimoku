@@ -3,7 +3,7 @@ import { secureHeaders } from 'hono/secure-headers';
 import { auth, resolveToken } from './auth';
 import type { AppEnv, Env } from './env';
 import { market } from './market';
-import { internal, scanner } from './scanner';
+import { internal, readMeta, scanner } from './scanner';
 import { sync } from './sync';
 import { push, pushInternal } from './push';
 import { mcp } from './mcp';
@@ -63,6 +63,7 @@ app.get('/api/health', async (c) => {
     }
   }
   const t = await resolveToken(c);
+  const meta = await readMeta(c.env.DB);
   return c.json({
     ok: d1 !== 'error',
     mode: t.source === 'none' ? 'demo' : 'live',
@@ -71,6 +72,10 @@ app.get('/api/health', async (c) => {
     // Filled in by phase 4: universe age, snapshot age, last cron/pipeline success.
     universeAgeHours: null,
     snapshotAsOf: await snapshotAsOf(c.env.DB),
+    // Session the stored scores are from, and whether the last publish was complete (the pipeline's guard reads these).
+    snapshotDate: meta?.date ?? null,
+    snapshotComplete: meta?.complete ?? null,
+    snapshotRows: meta?.rows ?? null,
     time: new Date().toISOString(),
   });
 });

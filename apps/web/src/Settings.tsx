@@ -7,7 +7,7 @@ import { UpstoxConnection } from './components';
 import { useLive } from './live';
 import { ago } from './format';
 import { useUI } from './store';
-import { sb, useSession } from './supabase';
+import { sb, useIsAdmin, useSession } from './supabase';
 import { initials } from './initials';
 import { Button, Card, Chip, Field, Icons, Notice, PageHeader, SectionTitle, cx, inputCls } from './ui';
 
@@ -17,6 +17,9 @@ interface HealthFull {
   d1: 'ok' | 'error' | 'unbound';
   token: { source: string };
   snapshotAsOf: number | null;
+  snapshotDate?: string | null;
+  snapshotComplete?: boolean | null;
+  snapshotRows?: number | null;
 }
 
 function NumberField({ label, hint, value, onChange, step = 1, min = 0, suffix }: { label: string; hint?: string; value: number; onChange: (n: number) => void; step?: number; min?: number; suffix?: string }) {
@@ -43,13 +46,15 @@ export function Settings() {
   const { settings, setSettings } = useUI();
   const h = useQuery({ queryKey: ['health-full'], queryFn: () => api<HealthFull>('/api/health'), retry: 0 });
   const live = useLive();
+  const admin = useIsAdmin();
+  const nav = NAV.filter(([id]) => id !== 'data' || admin);
   return (
     <div>
       <PageHeader title="Settings" />
       <div className="grid gap-6 lg:grid-cols-[12rem_minmax(0,1fr)]">
         <nav aria-label="Settings sections" className="hidden lg:block">
           <ul className="sticky top-20 space-y-0.5 text-sm">
-            {NAV.map(([id, label]) => <li key={id}><a href={`#${id}`} className="block rounded-md px-2.5 py-1.5 text-muted hover:bg-surface2 hover:text-fg">{label}</a></li>)}
+            {nav.map(([id, label]) => <li key={id}><a href={`#${id}`} className="block rounded-md px-2.5 py-1.5 text-muted hover:bg-surface2 hover:text-fg">{label}</a></li>)}
           </ul>
         </nav>
         <div className="min-w-0 space-y-5">
@@ -81,7 +86,7 @@ export function Settings() {
             </div>
           </Card>
 
-          <Card id="data">
+          {admin && <Card id="data">
             <SectionTitle>Data and connection</SectionTitle>
             <UpstoxConnection />
             <div className="mt-5 border-t border-line pt-4">
@@ -91,11 +96,12 @@ export function Settings() {
                   <div className="flex items-center justify-between"><dt className="text-muted">Market database</dt><dd>{h.data.d1 === 'ok' ? <Chip tone="bull">OK</Chip> : <Chip tone="bear">{h.data.d1}</Chip>}</dd></div>
                   <div className="flex items-center justify-between"><dt className="text-muted">Market-data token</dt><dd><Chip>{h.data.token.source}</Chip></dd></div>
                   <div className="flex items-center justify-between"><dt className="text-muted">Live price stream</dt><dd><Chip tone={live.status === 'open' ? 'bull' : live.status === 'unavailable' ? 'bear' : 'muted'}>{live.status === 'open' ? `Streaming ${live.subscribed}` : live.status}{live.lastTick ? ` · ${ago(live.lastTick)}` : ''}</Chip></dd></div>
+                  <div className="flex items-center justify-between"><dt className="text-muted">Scores are from</dt><dd><Chip tone={h.data.snapshotComplete === false ? 'warn' : 'bull'}>{h.data.snapshotDate ?? 'unknown'}{h.data.snapshotRows ? ` · ${h.data.snapshotRows} stocks` : ''}{h.data.snapshotComplete === false ? ' · partial' : ''}</Chip></dd></div>
                   <div className="flex items-center justify-between"><dt className="text-muted">Last snapshot</dt><dd>{h.data.snapshotAsOf ? <Chip tone={Date.now() - h.data.snapshotAsOf > 36 * 3600_000 ? 'warn' : 'bull'}>{ago(h.data.snapshotAsOf)}</Chip> : <Chip tone="warn">never</Chip>}</dd></div>
                 </dl>
               )}
             </div>
-          </Card>
+          </Card>}
         </div>
       </div>
     </div>

@@ -2,7 +2,7 @@ import { Suspense, lazy, useMemo } from 'react';
 import { Link, useParams } from '@tanstack/react-router';
 import { analyse, completedBars, displayScore, hasHalfPoint, indicatorPanel, latestSignals, mergeNews, type CrossEvent, type ScoreParts } from '@ichimoku/core';
 import { ApiError } from './api';
-import { Change, ErrorBlock, FreshnessBadge, Star } from './components';
+import { AdminOnly, Change, ErrorBlock, FreshnessBadge, Star } from './components';
 import { toBoardRow } from './board';
 import { useUI } from './store';
 import { useCandles, useLiveQuotes, useMarket, useNews, useSnapshot } from './data';
@@ -47,7 +47,7 @@ export function Stock() {
         <h1 className="text-2xl font-semibold tracking-tight">{row?.sym ?? watchMeta?.sym ?? key.split('|')[1]}</h1>
         <Star row={row ?? { key, sym: watchMeta?.sym ?? key.split('|')[1] ?? key }} price={quote?.ltp ?? row?.close} />
         {row && <span className="text-muted">{row.name}</span>}
-        <FreshnessBadge quote={quote} marketOpen={market.open} tokenValid={market.tokenValid} />
+        <AdminOnly><FreshnessBadge quote={quote} marketOpen={market.open} tokenValid={market.tokenValid} /></AdminOnly>
       </div>
       <div className="mt-1 flex items-baseline gap-3 text-xl">
         <span>{rupees(quote?.ltp ?? row?.close)}</span>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Outlet, createRootRoute, createRoute, createRouter, lazyRouteComponent, useNavigate, useRouterState } from '@tanstack/react-router';
-import { ModeBadge, ReconnectBanner } from './components';
+import { AdminOnly, DataBanner, ModeBadge, ReconnectBanner } from './components';
 import { IndexStrip } from './IndexStrip';
 import { useMarket, useSnapshot } from './data';
 
@@ -194,7 +194,7 @@ function Drawer({ onClose }: { onClose: () => void }) {
         <div className="shrink-0 space-y-3 border-t border-line px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
           <div className="flex items-center justify-between">
             <span className="text-sm text-muted">{profile ? <><b className="font-semibold text-fg">{profile.display_name}</b> · {profile.role === 'admin' ? 'Admin' : 'Member'}</> : 'Theme'}</span>
-            <div className="flex items-center gap-1"><ModeBadge /><ThemeButton /></div>
+            <div className="flex items-center gap-1"><AdminOnly><ModeBadge /></AdminOnly><ThemeButton /></div>
           </div>
           {profile && <button type="button" onClick={async () => { onClose(); await forgetPush(); stopUserSync(true); await signOut(); }} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-line text-sm font-semibold text-bear">{Icons.logout}Sign out</button>}
           <p className="text-[11px] leading-snug text-muted">Decision support only. You confirm every trade. Not investment advice.</p>
@@ -232,7 +232,7 @@ function Shell() {
         </Link>
         <div className="flex-1 overflow-y-auto px-3 py-4"><NavList /></div>
         <div className="space-y-2 border-t border-line px-4 py-3">
-          <ModeBadge />
+          <AdminOnly><ModeBadge /></AdminOnly>
           <p className="text-[11px] leading-snug text-muted">Decision support only. You confirm every trade. Not investment advice.</p>
         </div>
       </aside>
@@ -252,7 +252,8 @@ function Shell() {
           <IndexStrip />
         </div>
         <ViewAsBanner />
-        <ReconnectBanner />
+        <AdminOnly><ReconnectBanner /></AdminOnly>
+        <DataBanner />
         <main id="app-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <div className="mx-auto w-full max-w-[1400px] px-3 py-4 sm:px-6 sm:py-6"><Outlet /></div>
         </main>

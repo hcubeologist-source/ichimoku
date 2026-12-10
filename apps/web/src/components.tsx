@@ -3,6 +3,8 @@ import { changeText, tone } from './format';
 import { ERROR_TEXT, useAuthStatus, useHealth } from './api';
 import { Button, Chip, Icons } from './ui';
 import { useUI } from './store';
+import { useDataStatus } from './data';
+import { useIsAdmin } from './supabase';
 
 const TONE = { LIVE: 'bull', DELAYED: 'warn', STALE: 'bear', MARKET_CLOSED: 'muted', TOKEN_INVALID: 'bear', NO_DATA: 'muted' } as const;
 const ICON = { LIVE: '', DELAYED: '', STALE: '', MARKET_CLOSED: '', TOKEN_INVALID: '', NO_DATA: '' } as const;
@@ -109,5 +111,28 @@ export function Star({ row, price, className = '' }: { row: { key: string; sym: 
     >
       {on ? Icons.starFilled : Icons.star}
     </button>
+  );
+}
+
+/** Shows its children to the admin only: pipeline, data-provider and connection details are not for everyone. */
+export function AdminOnly({ children }: { children: React.ReactNode }) {
+  return useIsAdmin() ? <>{children}</> : null;
+}
+
+const dayText = (d: string | null) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }) : 'an earlier day');
+
+/**
+ * Everyone: a plain warning when the daily scores are older than they should be. The admin also gets what to check.
+ * Prices stay live, so the wording says which part is old.
+ */
+export function DataBanner() {
+  const st = useDataStatus();
+  const admin = useIsAdmin();
+  if (!st.known || !st.stale) return null;
+  return (
+    <div role="status" className="shrink-0 border-b border-warn/40 bg-warn/10 px-4 py-2 text-sm">
+      <b className="font-semibold">Scores are out of date.</b> They are from {dayText(st.snapshotDate)} and should be from {dayText(st.expected)}. Prices are live, but check stocks again once the daily update arrives.
+      {admin && <span className="text-muted"> Admin: open GitHub Actions, workflow &quot;Daily snapshot&quot;, and check the latest run.</span>}
+    </div>
   );
 }

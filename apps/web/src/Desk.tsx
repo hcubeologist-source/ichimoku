@@ -4,7 +4,7 @@ import { allocate, DEFAULT_ALLOC, displayScore, effectiveVerdict, type TradePlan
 import { ApiError } from './api';
 import { useAlerts } from './alerts';
 import { useBoard, type BoardRow } from './board';
-import { ErrorBlock, FreshnessBadge } from './components';
+import { AdminOnly, ErrorBlock, FreshnessBadge } from './components';
 import { useMarket, useSnapshot } from './data';
 import { ago, lakhCrore, rupees, rupees0 } from './format';
 import { askPermission, notifySupported } from './Notifications';
@@ -12,6 +12,7 @@ import { enablePush, pushSupported } from './push';
 import { PlanCard } from './PlanCard';
 import { Overview } from './Overview';
 import { useUI } from './store';
+import { useIsAdmin } from './supabase';
 import { Card, Chip, Empty, Skeleton, cx } from './ui';
 
 const REGIME = {
@@ -130,6 +131,7 @@ export function Desk() {
   const snap = useSnapshot();
   const market = useMarket();
   const settings = useUI((s) => s.settings);
+  const admin = useIsAdmin();
   const { watch, universe, live } = useBoard();
   const d = snap.data;
 
@@ -158,7 +160,7 @@ export function Desk() {
       return (
         <div className="space-y-4">
           <Empty title="No scanner data yet" action={<button className="min-h-11 rounded-xl border border-line px-4 text-sm font-semibold" onClick={() => snap.refetch()}>Check again</button>}>
-            The daily snapshot has not been published. Run the "Daily snapshot" GitHub Action once.
+            {admin ? 'The daily snapshot has not been published. Run the "Daily snapshot" GitHub Action once.' : 'The daily scores are being prepared. Please check back shortly.'}
           </Empty>
         </div>
       );
@@ -188,8 +190,10 @@ export function Desk() {
           </p>
         </div>
         <div className="hidden flex-wrap items-center gap-2 sm:flex">
-          {!d!.complete && <Chip tone="warn">Partial snapshot {d!.progress.done}/{d!.progress.total}</Chip>}
-          <FreshnessBadge quote={newest} marketOpen={market.open} tokenValid={market.tokenValid} />
+          <AdminOnly>
+            {!d!.complete && <Chip tone="warn">Partial snapshot {d!.progress.done}/{d!.progress.total}</Chip>}
+            <FreshnessBadge quote={newest} marketOpen={market.open} tokenValid={market.tokenValid} />
+          </AdminOnly>
         </div>
       </div>
 
