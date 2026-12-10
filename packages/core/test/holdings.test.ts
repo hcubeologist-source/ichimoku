@@ -186,3 +186,20 @@ describe('summary matches the sheet (same-day trades in row order)', () => {
     expect(s.absoluteReturn).toBeCloseTo(s.currentValue - 39728, 1);
   });
 });
+
+describe("day's P&L for shares bought in the current session", () => {
+  it('starts from the price paid, not the previous close: stock +100 on the day, bought at the high', () => {
+    // prev close 1000, now 1100 (+100). 5 shares bought today at 1150: P&L is 5 x (1100 - 1150) = -250, not +500.
+    const h = holdingsOf([t({ symbol: 'Q', side: 'buy', qty: 5, price: 1150, date: '2026-12-10' })], '2026-12-10');
+    const v = valueHoldings(h, () => ({ ltp: 1100, prevClose: 1000 }))[0]!;
+    expect(v.dayPnl).toBe(-250);
+  });
+  it('mixes older and new shares: 10 older follow the previous close, 5 new start from their buy price', () => {
+    const h = holdingsOf([t({ symbol: 'Q', side: 'buy', qty: 10, price: 900, date: '2026-12-01' }), t({ symbol: 'Q', side: 'buy', qty: 5, price: 1150, date: '2026-12-10' })], '2026-12-10');
+    expect(valueHoldings(h, () => ({ ltp: 1100, prevClose: 1000 }))[0]!.dayPnl).toBe(10 * 100 + 5 * -50);
+  });
+  it('trades after the last session (before the next open) also count from the price paid', () => {
+    const h = holdingsOf([t({ symbol: 'Q', side: 'buy', qty: 5, price: 1150, date: '2026-12-11' })], '2026-12-10');
+    expect(valueHoldings(h, () => ({ ltp: 1100, prevClose: 1000 }))[0]!.dayPnl).toBe(-250);
+  });
+});

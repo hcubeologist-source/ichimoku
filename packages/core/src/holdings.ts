@@ -85,7 +85,8 @@ export function holdingsOf(txns: readonly Txn[], today?: string): Position[] {
       h.qty += t.qty;
       if (t.target) h.target = t.target;
       if (t.stop) h.stop = t.stop;
-      if (today && t.date === today) {
+      // Bought in (or after) the current session: today's P&L on these shares starts from what was paid, not from the previous close.
+      if (today && t.date >= today) {
         h.boughtToday.qty += t.qty;
         h.boughtToday.cost += t.qty * t.price;
       }
@@ -100,7 +101,7 @@ export function holdingsOf(txns: readonly Txn[], today?: string): Position[] {
       h.realized += q * t.price - charges - q * avg;
       h.invested -= q * avg;
       h.qty -= q;
-      if (today && t.date === today) h.boughtToday.qty = Math.min(h.boughtToday.qty, h.qty);
+      if (today && t.date >= today) h.boughtToday.qty = Math.min(h.boughtToday.qty, h.qty);
       if (h.qty <= 1e-9) {
         h.qty = 0;
         h.invested = 0;

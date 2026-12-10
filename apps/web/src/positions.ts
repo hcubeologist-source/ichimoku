@@ -6,6 +6,7 @@ import { useMemo } from 'react';
 import { actionFor, healthOf, holdingsOf, priceView, stubRow, summarize, toBoardRow, valueHoldings, type BoardRow, type Book, type Health, type MyStock, type PortfolioSummary, type SnapshotRow, type Txn, type ValuedPosition, type WatchMeta } from '@ichimoku/core';
 import { useLiveQuotes, useMarket, useSnapshot } from './data';
 import { toTxn, todayIst, useTrades, useWatchRows, type TradeRow } from './userdata';
+import { lastSessionDate } from './sessionDate';
 import { useOwnerId, useReadOnly } from './supabase';
 import { useUI } from './store';
 
@@ -50,11 +51,9 @@ export function useBook(book: Book): BookView {
   // the calendar day: trades of that session count as bought/sold "today", and the change is against the session before.
   const session = useMemo(() => {
     let d = '';
-    for (const b of map.values()) {
-      const x = b.quote?.session ?? b.row.date;
-      if (x && x > d) d = x;
-    }
-    return d && d <= today ? d : today;
+    for (const b of map.values()) if (b.quote?.session && b.quote.session > d) d = b.quote.session;
+    // The provider did not say (older server, or no quotes): the latest session by the clock.
+    return d && d <= today ? d : lastSessionDate(Date.now());
   }, [map, today]);
   const base = useMemo(() => holdingsOf(txns, session), [txns, session]);
   const positions = useMemo(() => valueHoldings(base, (h) => {

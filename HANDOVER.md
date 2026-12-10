@@ -168,6 +168,8 @@ Key verified Upstox facts: Analytics Token is read-only, 1 year, no static IP, e
 - **The real fix for stale scores is the daily pipeline:** the last published snapshot is from 10 Dec 13:06 IST (bars to 9 Dec); the 17:00 IST run never published. Check the Actions run "Daily snapshot".
 - **Alerts:** no in-app pop-ups; alerts go to the bell and the Alerts page (system notification only when the tab is hidden, push when the app is closed). **Clear all** (bell and Alerts page) saves `clearedAt` in the person's synced alert prefs, so every device hides the same alerts; server rows are kept so the job's dedupe does not re-announce them. Other devices pick it up within a minute. Watchlist and trades are never touched.
 
+- **Day P&L for new shares (2026-12-11):** shares bought in the current session (or after it) start from the price paid (`boughtToday`, date >= session), older shares from the previous close. Session = the quote session, else the clock fallback `sessionDate.ts`. Tests in holdings.test.ts.
+
 ## Immediate next steps
 1. Owner pushes latest commits; Pages redeploys. Then do the Supabase owner to-do above.
 2. Owner runs Actions > Daily snapshot. Verify the pipeline against real data. Things to confirm and fix from logs: does batch quote `live_ohlc` hold the final daily bar after close (top-up path), are Upstox candles already split-adjusted (log lines `SYMBOL: gaps ... applied= skipped=`), ingest returns ok, `/api/health` `snapshotAsOf` set.
