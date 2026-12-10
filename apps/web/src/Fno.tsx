@@ -22,6 +22,9 @@ const FILTERS: Record<Filter, { label: string; test: (r: SnapshotRow) => boolean
   near: { label: 'Near Kijun (≤3%)', test: (r) => Math.abs(r.kijunPct) <= 3 },
 };
 
+const SORTS = { best: 'Best setups', score_desc: 'Score: high to low', score_asc: 'Score: low to high' } as const;
+type SortKey = keyof typeof SORTS;
+
 interface Row {
   r: SnapshotRow;
   f: FoSetup;
@@ -111,6 +114,7 @@ export function Fno() {
   const [side, setSide] = useState<FoSide>('long');
   const [filters, setFilters] = useState<Set<Filter>>(new Set(['confirmed']));
   const [search, setSearch] = useState('');
+  const [sort, setSort] = useState<SortKey>('best');
   const planStops = useMemo(() => new Map((snap.data?.plans ?? []).map((p) => [p.key, p.stopPct])), [snap.data]);
 
   const { rows, counts, total } = useMemo(() => {
@@ -125,6 +129,17 @@ export function Fno() {
   const keys = useMemo(() => rows.slice(0, 200).map((x) => x.r.key), [rows]);
   const live = useLiveQuotes(keys, market.tokenValid && !!snap.data);
   const qmap = useMemo(() => new Map((live.data?.quotes ?? []).map((q) => [q.key, q])), [live.data]);
+  // Score sorts use the score the row shows: live during the session, else the last close. Strength = distance from 0,
+  // so on the Short tab -7 counts as the highest score.
+  const sorted = useMemo(() => {
+    if (sort === 'best') return rows;
+    const shown = (r: SnapshotRow) => toBoardRow(r, qmap.get(r.key), undefined).score;
+    const dir = sort === 'score_desc' ? 1 : -1;
+    return [...rows]
+      .map((x) => ({ x, s: Math.abs(displayScore(shown(x.r))) }))
+      .sort((a, b) => dir * (b.s - a.s) || order(a.x, b.x))
+      .map((y) => y.x);
+  }, [rows, sort, qmap]);
 
   if (snap.isLoading) return <p className="text-muted">Loading…</p>;
   if (snap.isError) return <ErrorBlock code={snap.error instanceof ApiError ? snap.error.code : 'network'} onRetry={() => snap.refetch()} />;
@@ -173,6 +188,9 @@ export function Fno() {
             {(Object.keys(FILTERS) as Filter[]).map((k) => (
               <button key={k} aria-pressed={filters.has(k)} onClick={() => toggle(k)} className={`min-h-10 rounded-xl border px-3 text-sm ${filters.has(k) ? 'border-fg bg-fg text-bg' : 'border-line text-muted'}`}>{FILTERS[k].label}</button>
             ))}
+            <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} aria-label="Sort F&O setups" className="min-h-10 rounded-xl border border-line bg-surface px-3 text-sm">
+              {(Object.keys(SORTS) as SortKey[]).map((k) => <option key={k} value={k}>{SORTS[k]}</option>)}
+            </select>
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search F&O stock…" aria-label="Search F&O stocks" className="min-h-10 flex-1 rounded-xl border border-line bg-surface px-3 text-sm sm:max-w-xs" />
           </div>
 
@@ -182,7 +200,7 @@ export function Fno() {
           {rows.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted">No {side} F&amp;O setups match. Try removing a filter.</p>
           ) : (
-            <ul>{rows.map((x) => <FoRow key={x.r.key} r={x.r} q={qmap.get(x.r.key)} planStop={x.f.side === 'long' ? planStops.get(x.r.key) : undefined} showSide={!!search.trim()} />)}</ul>
+            <ul>{sorted.map((x) => <FoRow key={x.r.key} r={x.r} q={qmap.get(x.r.key)} planStop={x.f.side === 'long' ? planStops.get(x.r.key) : undefined} showSide={!!search.trim()} />)}</ul>
           )}
           <p className="mt-3 text-xs text-muted">Decision support from historical Ichimoku signals, not investment advice. Derivatives can lose more than the margin posted.</p>
         </>
