@@ -6,7 +6,7 @@
  * Upstox cost per run: one market-status call and one OHLC call per 500 instruments (usually one).
  */
 import {
-  DEFAULT_ALERTS, candidates, mergeTick, priceAlerts, setupAlerts, stubRow, toBoardRow, withPrevClose,
+  DEFAULT_ALERTS, isFund, mergeTick, priceAlerts, setupAlerts, stubRow, toBoardRow, withPrevClose,
   type AlertPrefs, type NewAlert, type Quote, type SnapshotRow, type WatchMeta,
 } from '@ichimoku/core';
 import type { PushMessage, PushResult, PushSubscriptionJSON } from '@ichimoku/core/webpush';
@@ -68,7 +68,7 @@ export async function runAlerts(d: AlertDeps): Promise<{ sent: number; subscribe
   const open = d.setupsOnly ? false : await d.marketOpen();
   const quotes = new Map<string, Quote>();
   if (open) {
-    const cands = candidates(snap.rows, 120);
+    const cands = snap.rows.filter((r) => r.liq !== 'POOR' && !isFund(r));
     const keys = [...new Set([...subs.flatMap((s) => s.state?.watchlist ?? []), ...cands.map((r) => r.key)])];
     for (let i = 0; i < keys.length; i += 500) {
       for (const q of await d.ohlc(keys.slice(i, i + 500))) {
@@ -77,7 +77,8 @@ export async function runAlerts(d: AlertDeps): Promise<{ sent: number; subscribe
       }
     }
   }
-  const universe = open ? candidates(snap.rows, 120).map((r) => toBoardRow(r, quotes.get(r.key), undefined)) : [];
+  // Momentum starts are looked for across every liquid stock (about 3 quote calls of 500 keys), not a top-120 list.
+  const universe = open ? snap.rows.filter((r) => r.liq !== 'POOR' && !isFund(r)).map((r) => toBoardRow(r, quotes.get(r.key), undefined)) : [];
   d.log(`push: ${subs.length} subscriber(s), market ${open ? 'open' : 'closed'}, ${quotes.size} quotes`);
 
   const updates: Parameters<AlertDeps['report']>[0]['updates'] = [];

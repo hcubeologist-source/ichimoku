@@ -118,13 +118,12 @@ function AlertSettings() {
           hint={perm === 'unsupported' ? 'This browser does not support notifications.' : perm === 'denied' ? 'Blocked: allow notifications for this site in the browser settings.' : 'Checked every few seconds from live prices while a tab is open (it can be in the background).'}
         />
         <Toggle on={prefs.sound} onChange={(sound) => set({ sound })} label="Play a sound" hint="A short beep with each new alert." />
-        <Toggle on={prefs.momentumOn} onChange={(momentumOn) => set({ momentumOn })} label="Momentum breakouts" hint="Bullish-setup stocks (top 120 by relevance) up strongly today on 1.5x+ normal volume. At most 5 per check." />
+        <Toggle on={prefs.momentumOn} onChange={(momentumOn) => set({ momentumOn })} label="Momentum starting" hint="Any liquid stock whose trend turns up today (cloud breakout or a 2+ point score jump) on 1.3x+ normal volume, while the day move is still 0.5-6%: early, before the move is spent. At most 5 per check." />
         <Toggle on={prefs.setups} onChange={(setups) => set({ setups })} label="Buy-setup changes" hint="A stock becomes, or stops being, a BUY SETUP in the daily snapshot; high-risk news on starred stocks." />
       </div>
-      <div className="mt-4 grid gap-5 sm:grid-cols-3">
+      <div className="mt-4 grid gap-5 sm:grid-cols-2">
         <NumberField label="Watchlist day move" value={prefs.dayMove} step={0.5} min={0.5} suffix="%" onChange={(dayMove) => set({ dayMove })} hint={`Alerts at ${prefs.dayMove}%, ${Math.round((prefs.dayMove * 5) / 3)}% and ${Math.round((prefs.dayMove * 8) / 3)}% either way.`} />
         <NumberField label="Gain since starred" value={prefs.sinceAdded} step={1} min={1} suffix="%" onChange={(sinceAdded) => set({ sinceAdded })} hint={`Alerts at +${prefs.sinceAdded}%, +${prefs.sinceAdded * 2}%, +${prefs.sinceAdded * 4}% and -${prefs.sinceAdded}%.`} />
-        <NumberField label="Momentum day move" value={prefs.momentum} step={0.5} min={1} suffix="%" onChange={(momentum) => set({ momentum })} />
       </div>
       <p className="mt-4 text-xs text-muted">The same thresholds apply to both. With the app open, alerts are instant; with it closed, the server checks every 10 minutes during market hours (GitHub's scheduler can run a few minutes late). One event gives one notification either way.</p>
     </Card>

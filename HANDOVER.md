@@ -1,6 +1,6 @@
 # Handover: Ichimoku Scanner
 
-Read this first in a new session. Last updated: 2026-12-07.
+Read this first in a new session. Last updated: 2026-12-10.
 
 ## What this is
 Swing-trading decision-support desk for NSE/BSE equities on Ichimoku. Honest by design: no invented prices, no guaranteed returns, "No qualifying trade today" when nothing passes gates. The owner confirms every trade. Original brief: 14 sections (stack, Upstox, core engine, Trade Plan, scanner, news, trading, screens, perf, security, build order, acceptance). Phases are in `docs/PLAN.md`.
@@ -68,6 +68,19 @@ Key verified Upstox facts: Analytics Token is read-only, 1 year, no static IP, e
 - Core `fno.ts`: `foSetup` (side, stop, R:R, win, per-lot rupees, contract month, ATM strike), `shortStopOf`. Web `/fno` (Long / Short, filters, search). MCP `fno_setups` + `fno` block in `analyze_stock`.
 - **Needs the next daily pipeline run**: until then the snapshot has no `fo` and the tab says so.
 - Not shown: margin (exchange/broker) and option premiums (option quotes are not fetched).
+
+## Version 2 (2026-12-10): early momentum, sortable tables, F&O plays, one quote feed
+
+- **Shared live quotes** (`GET /api/market/quotes/all`, worker `allQuotes`): every scan key + 6 indices, about 3 Upstox OHLC calls, edge-cached 10 s, in-isolate memory and in-flight sharing, stale copy on refusal. Keys come from the D1 blob `keys` (written at ingest), else are read from the snapshot once. Web `useAllQuotes` / `useQuoteMap` / `useLiveQuotes` read it (direct `/quotes?keys=` only for keys outside the scan, or when the feed fails); MCP (worker and stdio) too. This replaced per-page/per-scroll key sets, the cause of repeated rate-limit hits.
+- **Stages and early momentum** (`core/momentum.ts`): `stageOf` (STARTING / FRESH / PULLBACK / TRENDING / BUILDING / EXTENDED / NONE, mirrored for bearish), `momentumStart` (live: cloud breakout or score +2 to 4+, RVOL >= 1.3, day move 0.5-6%, within 6% of Kijun), `liveStage`, `sizeTiers` (Large = top 100 NSE by traded value, Mid next 150, rest Small; ETFs excluded via `isFund`). Momentum alerts (in-tab and push) now use `momentumStart` across every liquid stock instead of "day >= 3% on 1.5x volume" in a top-120 list.
+- **Snapshot rows** gain `hist` (close scores of the previous 5 sessions) and `lv` for every row (was bullish only). Both need the next pipeline run; until then the 5d column is "—" and live stage works only on rows that already have `lv`.
+- **Relevance v2**: confirmation 15, size & liquidity up to 15 (by traded value), +5 when the score rose 3+ in 5 sessions; computed live in the browser and MCP.
+- **Glossary** (`core/glossary.ts`): one definition per metric (what / how / use), shown by the ⓘ buttons (`apps/web/src/table.tsx` `Info`) and returned by MCP `explain_metrics`.
+- **Tables** (`table.tsx`): `useSort` (click a header: high to low, click again: low to high; persisted), `sortBy` (nulls last in both directions), `SortHead`, `MobileSort`, `Chip`, `Segmented`.
+- **Scanner** (`Scanner.tsx`, `scan.ts`): one flat list (no band groups) sorted on the exact values shown (live score during the session). Root cause of the "random" score sort: band grouping + sorting on the close score while showing the live score + reversed rank tie-break. Filters: trend, size, stage chips with counts, confirmed, F&O, watchlist, liquid-only (default; hides poor liquidity and ETFs).
+- **F&O** (`Fno.tsx`, core `foIdea`, `premiumOf`): choose Buy options / Sell options / Futures and Bullish / Bearish; each row is a concrete idea (strike, expiry, stop, target or cushion) with a 0-100 Fit and its parts. Opening a row fetches the option chain (`GET /api/market/chain/:key?expiry=`, Upstox `/v2/option/chain`, edge-cached 30 s) for premium, bid/ask, OI, IV, delta, PoP and per-lot cost/credit. **Unverified against the real Upstox response until deployed**: the parser is `parseOptionChain` in `packages/upstox`.
+- **Desk**: tabs ⚡ Momentum starting (default), Best setups, Large caps, Fresh, with sortable headers.
+- **MCP**: `find_setups` (views all/starting/best/fresh/pullback/large/momentum, direction, size, sort_by/order), new `momentum_scan`, `explain_metrics`; `fno_setups` takes `play` + `direction` (old `side` still accepted) and `with_premium`; every stock row carries stage, momentum_starting_now, score_change_5d, size, has_fno, live rank.
 
 ## Immediate next steps
 1. Owner pushes latest commits; Pages redeploys.

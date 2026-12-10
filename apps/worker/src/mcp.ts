@@ -5,9 +5,9 @@
  */
 import { Hono } from 'hono';
 import { handleBody, type DataSource, type Snapshot } from '@ichimoku/mcp';
-import type { Candle, EventCheck, NewsItem, Quote } from '@ichimoku/core';
+import type { Candle, EventCheck, NewsItem, OptionChain, Quote } from '@ichimoku/core';
 import type { AppEnv } from './env';
-import { market } from './market';
+import { allQuotes, expandAll, market } from './market';
 import { readSnapshot } from './scanner';
 
 /** Parsing the ~1 MB snapshot costs real CPU: keep the parsed copy per isolate until a new one is published. */
@@ -44,11 +44,23 @@ mcp.post('/', async (c) => {
     },
     sourceName: 'Upstox (via ichimoku.hcubist.com worker): live quotes, daily candles, corporate actions; daily snapshot from the pipeline',
     // Through the market routes themselves: same edge cache, rate-limit protection and stale fallback as the web app.
+    // The shared all-quotes feed (one cached upstream read for everyone); a direct call only for keys outside it.
     async quotes(keys) {
-      const r = await sub(`/quotes?keys=${encodeURIComponent(keys.join(','))}`);
-      if (!r.ok) throw new Error(`quotes HTTP ${r.status}`);
-      const j = (await r.json()) as { quotes?: Quote[]; stale?: boolean };
-      return { quotes: j.quotes ?? [], stale: !!j.stale };
+      const a = await allQuotes(c);
+      const all = a ? new Map(expandAll(a).map((q) => [q.key, q])) : new Map<string, Quote>();
+      const out = keys.map((k) => all.get(k)).filter((q): q is Quote => !!q);
+      const missing = keys.filter((k) => !all.has(k)).slice(0, 100);
+      if (missing.length) {
+        const r = await sub(`/quotes?keys=${encodeURIComponent(missing.join(','))}`);
+        if (r.ok) out.push(...(((await r.json()) as { quotes?: Quote[] }).quotes ?? []));
+        else if (!out.length) throw new Error(`quotes HTTP ${r.status}`);
+      }
+      return { quotes: out, stale: !!a?.stale };
+    },
+    async optionChain(key, expiry) {
+      const r = await sub(`/chain/${encodeURIComponent(key)}?expiry=${expiry}`);
+      if (!r.ok) throw new Error(`option chain HTTP ${r.status}`);
+      return (await r.json()) as OptionChain;
     },
     async candles(key, days) {
       const r = await sub(`/candles/${encodeURIComponent(key)}?days=${days}`);

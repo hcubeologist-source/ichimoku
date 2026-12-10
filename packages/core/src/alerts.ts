@@ -1,5 +1,6 @@
 import { liveScore, type LiveScore } from './livescore';
 import { isNewSession, priceView, rvolOf } from './stockview';
+import { momentumStart, type MomentumStart } from './momentum';
 /**
  * Alert rules shared by the browser (in-tab alerts) and the scheduled push job (alerts with the browser closed).
  * Pure: every alert's id is its dedupe key, so the same crossing never fires twice, and the browser and a push
@@ -18,7 +19,7 @@ export interface AlertPrefs {
   dayMove: number;
   /** Gain since the stock was starred crosses +N%, +2N%, +4N% (or falls -N%, -2N%). */
   sinceAdded: number;
-  /** Bullish-setup stocks breaking out intraday: day move at least this much on above-normal volume. */
+  /** @deprecated kept for saved settings: momentum alerts now fire on a live momentum start (see momentumStart). */
   momentum: number;
   momentumOn: boolean;
   /** A stock becomes / stops being a BUY SETUP in the daily snapshot. */
@@ -148,13 +149,16 @@ export function priceAlerts(watch: BoardRow[], universe: BoardRow[], p: AlertPre
     }
   }
   if (p.momentumOn) {
-    const movers = universe
-      .filter((b) => fresh(b) && BULLISH_BANDS.has(b.row.band) && (b.dayPct ?? 0) >= p.momentum && (b.projRvol ?? 0) >= 1.5)
-      .sort((a, b) => b.momentum - a.momentum)
+    // Early, not late: trends turning today on volume, before the day's move is spent (see momentumStart).
+    const starts = universe
+      .filter(fresh)
+      .map((b) => ({ b, s: momentumStart(b) }))
+      .filter((x): x is { b: BoardRow; s: MomentumStart } => !!x.s && x.s.dir === 1)
+      .sort((a, b) => b.s.strength - a.s.strength)
       .slice(0, 5);
-    for (const b of movers) {
+    for (const { b, s } of starts) {
       out.push({ id: `mom:${b.row.key}:${istDay(b.quote!.ts)}`, key: b.row.key, sym: b.row.sym, kind: 'momentum', tone: 'bull',
-        title: `Momentum: ${b.row.sym} ${f1(b.dayPct!)}`, text: `${b.projRvol!.toFixed(1)}× normal volume on a ${b.row.band === 'STRONG_BULLISH' ? 'strong bullish' : 'bullish'} setup${b.sinceSignal != null ? ` (${f1(b.sinceSignal)} since signal)` : ''}.` });
+        title: `Momentum starting: ${b.row.sym} ${f1(b.dayPct!)}`, text: `${s.reasons.slice(0, -1).join(', ')} at ₹${b.ltp.toFixed(2)}. Provisional until the close.` });
     }
   }
   return out;

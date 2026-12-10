@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  buildSnapshotRow, displayScore, foSetup, liveLevels, priceView, rvolOf, setupMetrics, toBoardRow,
+  buildSnapshotRow, displayScore, foIdea, liveLevels, priceView, rvolOf, setupMetrics, toBoardRow,
   type Candle, type Instrument, type Quote, type SnapshotRow,
 } from '@ichimoku/core';
 import { handleRpc, type DataSource, type Snapshot } from '../src';
@@ -212,24 +212,26 @@ describe('MCP matches the web app row, same functions', () => {
     const quotes = new Map(rows.map((r, i) => [r.key, quoteFor(r, i)]));
     const ds = source(quotes);
     let seen = 0;
-    for (const side of ['long', 'short'] as const) {
-      const out = await call(ds, 'fno_setups', { side, limit: 40, confirmed_only: false });
+    for (const direction of ['bullish', 'bearish'] as const) {
+      const out = await call(ds, 'fno_setups', { play: 'futures', direction, limit: 40 });
       for (const s of out.stocks) {
         seen++;
         const r = rows.find((x) => x.sym === s.symbol)!;
-        const f = foSetup(r, { price: s.price })!;
-        expect(s.fno.side).toBe(side);
-        expect(s.fno.risk_per_lot_rs).toBe(f.riskPerLot);
-        expect(s.fno.contract_value_rs).toBe(f.contractValue);
-        expect(s.fno.stop_price).toBe(f.stop);
-        if (side === 'short') {
-          expect(s.fno.stop_price).toBeGreaterThan(s.price);
-          expect(s.fno.expected_move_pct).toBe(-4);
-          expect(s.fno.option_type).toBe('PE');
+        const f = foIdea(r, 'futures', { price: s.price, score: s.score_points, stage: undefined })!;
+        expect(f.dir).toBe(direction === 'bullish' ? 1 : -1);
+        expect(s.idea.risk_per_lot_rs).toBe(f.riskPerLot);
+        expect(s.idea.contract_value_rs).toBe(f.contractValue);
+        expect(s.idea.stop_price).toBe(f.stop);
+        if (direction === 'bearish') {
+          expect(s.idea.stop_price).toBeGreaterThan(s.price);
+          expect(s.idea.expected_move_pct).toBe(r.expS ? -4 : null); // live score can turn bearish on a row without short history
+          expect(s.idea.label).toBe('SELL FUT');
         }
-        expect(s.fno.margin_rs).toBeNull();
-        expect(s.fno.margin_reason).toBeTruthy();
+        expect(s.idea.margin_rs).toBeNull();
+        expect(s.idea.margin_reason).toBeTruthy();
       }
+      const opt = await call(ds, 'fno_setups', { play: 'buy_options', direction, limit: 40 });
+      for (const s of opt.stocks) expect(s.idea.option_type).toBe(direction === 'bullish' ? 'CE' : 'PE');
     }
     expect(seen).toBeGreaterThan(3);
     const a = await call(ds, 'analyze_stock', { symbol: rows[0]!.sym });

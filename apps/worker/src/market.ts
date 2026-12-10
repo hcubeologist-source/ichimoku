@@ -129,7 +129,7 @@ market.get('/quotes', async (c) => {
     // Every page asks for its own key set; if this isolate fetched all of them in the last 4 s, answer from memory.
     // Only when the site's own Analytics Token serves quotes: a visitor's OAuth token must still be checked upstream.
     const shared = !!c.env.UPSTOX_ANALYTICS_TOKEN;
-    const fresh = shared ? fromMemory(keys, now - 4000) : [];
+    const fresh = shared ? fromMemory(keys, now - 12_000) : [];
     if (shared && fresh.length === keys.length) return c.json({ quotes: fresh, asof: Math.min(...fresh.map((q) => q.ts)) });
     const r = await withApi(c, (api) => cached(c, 5, () => quotesFor(c, api, keys), undefined, 15 * 60));
     if (!r) return noCreds(c);
@@ -139,6 +139,109 @@ market.get('/quotes', async (c) => {
     // Throttled or upstream blip: last-known prices (marked stale) beat a 429 for any key this isolate has seen.
     const old = e instanceof TokenInvalidError || !c.env.UPSTOX_ANALYTICS_TOKEN ? [] : fromMemory(keys, Date.now() - 30 * 60_000);
     if (old.length) return c.json({ quotes: old, asof: Math.min(...old.map((q) => q.ts)), stale: true });
+    return errorResponse(c, e);
+  }
+});
+
+/** Index keys included in the shared all-quotes feed (Desk strip, regime). */
+export const INDEX_KEYS = ['NSE_INDEX|Nifty 50', 'NSE_INDEX|Nifty Bank', 'NSE_INDEX|Nifty 500', 'NSE_INDEX|India VIX', 'NSE_INDEX|Nifty Midcap 100', 'NSE_INDEX|Nifty Smallcap 100'];
+
+/** Scan universe keys: the small `keys` blob written at ingest, else read once from the snapshot (cached per isolate). */
+let universe: { at: number; keys: string[] } | null = null;
+async function universeKeys(c: Ctx): Promise<string[]> {
+  const db = c.env.DB;
+  if (!db) return [];
+  if (universe && Date.now() - universe.at < 10 * 60_000) return universe.keys;
+  let keys: string[] = [];
+  try {
+    const k = await db.prepare('SELECT value FROM blobs WHERE key = ?').bind('keys').first<{ value: string }>();
+    if (k) keys = JSON.parse(k.value) as string[];
+    else {
+      const s = await db.prepare('SELECT value FROM blobs WHERE key = ?').bind('snapshot').first<{ value: string }>();
+      if (s) keys = [...s.value.matchAll(/"key":"((?:NSE|BSE)_EQ\|[A-Za-z0-9]+)"/g)].map((m) => m[1]!);
+    }
+  } catch {
+    keys = universe?.keys ?? [];
+  }
+  keys = [...new Set(keys)].filter((k) => KEY_RE.test(k));
+  universe = { at: Date.now(), keys };
+  return keys;
+}
+
+/** Compact wire format: one array per key [ltp, prevClose, open, high, low, volume]. */
+export interface AllQuotes {
+  asof: number;
+  keys: string[];
+  q: (number | null)[][];
+  stale?: boolean;
+}
+
+let allInflight: Promise<AllQuotes> | null = null;
+let allMemory: AllQuotes | null = null;
+
+/**
+ * Every stock in the scan plus the main indices in one shared response (about 3 Upstox calls of 500 keys), refreshed
+ * at most every 10 s per edge location no matter how many people, tabs or agents read it. This replaced one call per
+ * page and per scroll position, which is what kept hitting Upstox's rate limit. On a refusal the last good copy is
+ * served with `stale: true`.
+ */
+export async function allQuotes(c: Ctx): Promise<AllQuotes | null> {
+  const now = Date.now();
+  if (allMemory && now - allMemory.asof < 8_000) return allMemory;
+  if (allInflight) return allInflight;
+  const keys = [...INDEX_KEYS, ...(await universeKeys(c))];
+  const run = async () => {
+    const r = await withApi(c, (api) => cached(c, 10, async (): Promise<AllQuotes> => {
+      const out: Quote[] = [];
+      for (let i = 0; i < keys.length; i += 500) out.push(...(await quotesFor(c, api, keys.slice(i, i + 500))).quotes);
+      return { asof: Date.now(), keys: out.map((q) => q.key), q: out.map((q) => [q.ltp, q.prevClose, q.open, q.high, q.low, q.volume]) };
+    }, `allquotes:${keys.length}`, 30 * 60));
+    if (!r) return null;
+    const v = r.value as AllQuotes;
+    if (!v.stale) allMemory = v;
+    return v;
+  };
+  allInflight = run().finally(() => (allInflight = null)) as Promise<AllQuotes>;
+  return allInflight;
+}
+
+/** Expand the compact format back to quotes (also used by the MCP data source). */
+export function expandAll(a: AllQuotes): Quote[] {
+  return a.keys.map((key, i) => {
+    const [ltp, pc, o, h, l, v] = a.q[i]!;
+    return { key, ltp: ltp!, prevClose: pc ?? null, change: pc ? ltp! - pc : null, changePct: pc ? ((ltp! - pc) / pc) * 100 : null, open: o ?? null, high: h ?? null, low: l ?? null, volume: v ?? null, ts: a.asof, receivedAt: a.asof };
+  });
+}
+
+market.get('/quotes/all', async (c) => {
+  try {
+    const a = await allQuotes(c);
+    if (!a) return noCreds(c);
+    for (const q of expandAll(a)) memory.set(q.key, { q, at: a.asof });
+    return c.json(a);
+  } catch (e) {
+    if (allMemory) return c.json({ ...allMemory, stale: true });
+    return errorResponse(c, e);
+  }
+});
+
+/**
+ * Option chain near the money for one stock and expiry (strikes within 15% of spot), edge-cached 30 s and served
+ * stale on a refusal. Used when a row is opened on the F&O page and by the MCP.
+ */
+market.get('/chain/:key', async (c) => {
+  const key = decodeURIComponent(c.req.param('key'));
+  const expiry = c.req.query('expiry') ?? '';
+  if (!KEY_RE.test(key) || !/^\d{4}-\d{2}-\d{2}$/.test(expiry)) return c.json({ error: 'bad_key' }, 400);
+  try {
+    const r = await withApi(c, (api) => cached(c, 30, async () => {
+      const ch = await api.optionChain(key, expiry, { priority: Priority.SELECTED, maxWaitMs: MAX_WAIT_MS });
+      const spot = ch.spot;
+      return { ...ch, rows: spot ? ch.rows.filter((x) => Math.abs(x.strike / spot - 1) <= 0.15) : ch.rows };
+    }, undefined, 15 * 60));
+    if (!r) return noCreds(c);
+    return c.json(r.value);
+  } catch (e) {
     return errorResponse(c, e);
   }
 });

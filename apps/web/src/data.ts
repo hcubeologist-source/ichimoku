@@ -45,67 +45,115 @@ export function useMarket(): MarketState {
   return { open: !!q.data?.open, tokenValid: code !== 'token_invalid', known: !!q.data };
 }
 
+/** Compact all-quotes payload from /api/market/quotes/all: [ltp, prevClose, open, high, low, volume] per key. */
+interface AllQuotesWire {
+  asof: number;
+  keys: string[];
+  q: (number | null)[][];
+  stale?: boolean;
+}
+
 /**
- * Live prices: the shared websocket streams ticks for these keys; one REST call (up to 100 symbols) refreshes OHLC and
- * volume and is the fallback when the socket is down (every 10 s, or every 30 s while the socket is streaming).
- * The newer of the two wins for each key, and both pass through the same normaliser.
+ * Live prices for every stock in the scan and the main indices, in ONE shared request (the worker refreshes it at most
+ * every 10 s per edge location for everyone). Every page reads from it, so prices agree everywhere, whole lists can be
+ * sorted on live numbers, and Upstox sees a few calls a minute instead of one per page and scroll position.
+ */
+export function useAllQuotes(enabled = true) {
+  const market = useMarket();
+  return useQuery({
+    queryKey: ['quotes-all'],
+    queryFn: () => api<AllQuotesWire>('/api/market/quotes/all', { timeoutMs: 15_000 }),
+    enabled,
+    refetchInterval: (query) => {
+      const err = query.state.error;
+      if (err instanceof ApiError && err.code === 'rate_limited') return Math.max(20_000, (Number(err.detail?.retryAfterSec) || 0) * 1000 + 2_000);
+      if (typeof document !== 'undefined' && document.hidden) return 120_000;
+      return market.open ? 10_000 : 5 * 60_000;
+    },
+    // Alerts keep evaluating in a background tab, every 2 minutes.
+    refetchIntervalInBackground: true,
+    retry: (n, e) => n < 1 && !(e instanceof ApiError && ['token_invalid', 'no_credentials', 'rate_limited'].includes(e.code)),
+    retryDelay: 2000,
+    staleTime: 8_000,
+    placeholderData: (p) => p,
+    select: (a) => {
+      const m = new Map<string, Quote>();
+      a.keys.forEach((key, i) => {
+        const [ltp, pc, o, h, l, v] = a.q[i]!;
+        if (!(ltp! > 0)) return;
+        m.set(key, { key, ltp: ltp!, prevClose: pc ?? null, change: pc ? ltp! - pc : null, changePct: pc ? ((ltp! - pc) / pc) * 100 : null, open: o ?? null, high: h ?? null, low: l ?? null, volume: v ?? null, ts: a.asof, receivedAt: a.asof });
+      });
+      return { map: m, asof: a.asof, stale: !!a.stale };
+    },
+  });
+}
+
+/**
+ * Live prices for a set of keys: the shared all-quotes feed, the websocket ticks for these keys (newest wins), and a
+ * small REST call only for keys outside the scan (a starred stock the pipeline skipped, say).
  */
 export function useLiveQuotes(keys: string[], enabled: boolean, opts: { max?: number; background?: boolean } = {}) {
-  // The key set follows a virtualised list: debounce it so scrolling does not fire one REST call per row shift
-  // (that burst is what tripped Upstox's rate limit). Settles 500 ms after the last change.
-  const wanted = [...new Set(keys)].sort().slice(0, opts.max ?? 100).join(',');
+  const wanted = [...new Set(keys)].sort().slice(0, opts.max ?? 2000).join(',');
+  // Debounced so a scrolling list does not churn the websocket subscription.
   const [settled, setSettled] = useState(wanted);
   useEffect(() => {
     if (wanted === settled) return;
     const t = setTimeout(() => setSettled(wanted), settled ? 500 : 0);
     return () => clearTimeout(t);
   }, [wanted, settled]);
-  const sorted = settled ? settled.split(',') : [];
-  useFeedKeys(sorted, enabled);
-  // Streaming = the socket is open AND ticks arrived recently; an open but silent socket must not slow REST down.
-  const wsOpen = useLive((s) => s.status === 'open' && s.lastTick != null && Date.now() - s.lastTick < 15_000);
+  const sorted = useMemo(() => (settled ? settled.split(',') : []), [settled]);
+  useFeedKeys(sorted.slice(0, 100), enabled);
+  const all = useAllQuotes(enabled);
   const snap = useSnapshot();
   const rowOf = useMemo(() => new Map((snap.data?.rows ?? []).map((r) => [r.key, r])), [snap.data]);
   const ws = useLive((s) => s.quotes);
-  const q = useQuery({
-    queryKey: ['quotes', sorted.join(',')],
-    queryFn: () => api<{ quotes: Quote[]; asof: number }>(`/api/market/quotes?keys=${sorted.map(encodeURIComponent).join(',')}`),
-    enabled: enabled && sorted.length > 0,
-    refetchInterval: (query) => {
-      const err = query.state.error;
-      if (err instanceof ApiError && err.code === 'rate_limited') return Math.max(15_000, (Number(err.detail?.retryAfterSec) || 0) * 1000 + 2_000);
-      if (typeof document !== 'undefined' && document.hidden) return 60_000;
-      // With the websocket streaming, REST only refreshes volume/OHLC. Without it, REST is the live source: the
-      // worker edge-caches each key set for 5 s, so every open page shares one Upstox call per 5 s.
-      return wsOpen ? 60_000 : 6_000;
-    },
-    // Alerts keep polling (slowly) in a background tab; the websocket closes there after 60 s.
+  // Keys outside the shared feed; if the shared feed itself fails, these keys are fetched directly (fallback).
+  const missing = useMemo(() => (all.data ? sorted.filter((k) => !all.data!.map.has(k)) : all.isError ? sorted : []).slice(0, 100), [all.data, all.isError, sorted]);
+  const extra = useQuery({
+    queryKey: ['quotes', missing.join(',')],
+    queryFn: () => api<{ quotes: Quote[]; asof: number }>(`/api/market/quotes?keys=${missing.map(encodeURIComponent).join(',')}`),
+    enabled: enabled && missing.length > 0,
+    refetchInterval: 60_000,
     refetchIntervalInBackground: !!opts.background,
-    // One quick retry for a transient blip; never hammer on rate limits or auth errors.
-    retry: (n, e) => n < 1 && !(e instanceof ApiError && ['token_invalid', 'no_credentials', 'rate_limited'].includes(e.code)),
-    retryDelay: 1500,
-    staleTime: 5_000,
+    retry: false,
+    staleTime: 30_000,
     placeholderData: (p) => p,
   });
   const data = useMemo(() => {
     if (!enabled) return undefined;
-    const m = new Map((q.data?.quotes ?? []).map((x) => [x.key, x]));
+    const m = new Map<string, Quote>();
     for (const k of sorted) {
+      const r = all.data?.map.get(k) ?? extra.data?.quotes.find((x) => x.key === k);
       const w = ws[k];
-      const r = m.get(k);
-      if (w && (!r || w.receivedAt >= r.receivedAt)) m.set(k, { ...w, open: w.open ?? r?.open ?? null, high: w.high ?? r?.high ?? null, low: w.low ?? r?.low ?? null, volume: w.volume ?? r?.volume ?? null, prevClose: w.prevClose ?? r?.prevClose ?? null });
-      else if (w?.prevClose && r && r.prevClose !== w.prevClose) {
-        // The exchange feed's previous close beats a REST fill (REST omits it for indices and the worker estimates it).
-        m.set(k, { ...r, prevClose: w.prevClose, change: r.ltp - w.prevClose, changePct: ((r.ltp - w.prevClose) / w.prevClose) * 100 });
-      }
+      if (w && (!r || w.receivedAt >= r.receivedAt)) m.set(k, { ...w, open: w.open ?? r?.open ?? null, high: w.high ?? r?.high ?? null, low: w.low ?? r?.low ?? null, volume: Math.max(w.volume ?? 0, r?.volume ?? 0) || null, prevClose: w.prevClose ?? r?.prevClose ?? null });
+      else if (r) m.set(k, w?.prevClose && r.prevClose !== w.prevClose ? { ...r, prevClose: w.prevClose, change: r.ltp - w.prevClose, changePct: ((r.ltp - w.prevClose) / w.prevClose) * 100 } : r);
     }
-    // Guard: an index or stock "moving" more than 40% in a day means a wrong previous close, never show it as a move.
+    // An index "moving" more than 40% in a day means a wrong previous close: never show it as a move.
     for (const [k, v] of m) if (v.changePct != null && Math.abs(v.changePct) > 40 && k.includes('_INDEX|')) m.set(k, { ...v, prevClose: null, change: null, changePct: null });
-    if (!m.size && !q.data) return undefined;
+    if (!m.size && !all.data) return undefined;
     for (const [k, v] of m) m.set(k, withPrevClose(v, rowOf.get(k)));
-    return { quotes: [...m.values()], asof: Math.max(q.data?.asof ?? 0, ...[...m.values()].map((x) => x.receivedAt)) };
-  }, [q.data, ws, sorted.join(','), enabled, rowOf]);
-  return { ...q, data, isError: q.isError && !data?.quotes.length };
+    return { quotes: [...m.values()], asof: Math.max(all.data?.asof ?? 0, ...[...m.values()].map((x) => x.receivedAt)), stale: !!all.data?.stale };
+  }, [all.data, extra.data, ws, sorted, enabled, rowOf]);
+  const error = all.error ?? extra.error;
+  return { data, error, isError: !!error && !data?.quotes.length, isLoading: all.isLoading };
+}
+
+/**
+ * Every row of the snapshot with its live quote: the one map lists sort on. Websocket ticks are not merged here (the
+ * whole list would re-sort on every tick); the 10 s shared feed is the list's clock.
+ */
+export function useQuoteMap(enabled = true) {
+  const all = useAllQuotes(enabled);
+  const snap = useSnapshot();
+  return useMemo(() => {
+    const rows = snap.data?.rows ?? [];
+    const m = new Map<string, Quote>();
+    if (all.data) for (const r of rows) {
+      const q = all.data.map.get(r.key);
+      if (q) m.set(r.key, withPrevClose(q, r));
+    }
+    return { map: m, asof: all.data?.asof ?? null, stale: !!all.data?.stale, error: all.error, loading: all.isLoading };
+  }, [all.data, all.error, all.isLoading, snap.data]);
 }
 
 /** Upstox News API through the worker: up to 30 stocks, 10-minute edge cache. */

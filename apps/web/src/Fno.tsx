@@ -1,288 +1,352 @@
 /**
- * F&O desk: the ~200 stocks with NSE futures and options, split into long setups (bullish score) and short setups
- * (bearish score, tradable with short futures or puts). Every number comes from the same core functions as the Scanner
- * and the MCP (toBoardRow, priceView, foSetup), at the live price when the market is open.
+ * F&O desk v2. Pick how you want to play (buy options, sell options, futures) and which way (bullish or bearish);
+ * every F&O stock with a trend that suits it is listed with a concrete idea (strike, expiry, stop, target) and a Fit
+ * score for that play. Open a row for the live option premium from the option chain. All numbers come from the
+ * same core functions as the Scanner and the MCP (buildScan -> toBoardRow / liveStage, foIdea, premiumOf).
  */
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { displayScore, foSetup, hasHalfPoint, priceView, setupStrength, toBoardRow, type FoSetup, type FoSide, type Quote, type SnapshotRow } from '@ichimoku/core';
-import { ApiError } from './api';
-import { Change, ErrorBlock, FreshnessBadge, Star } from './components';
-import { useLiveQuotes, useMarket, useSnapshot } from './data';
+import { useQuery } from '@tanstack/react-query';
+import { displayScore, foIdea, istDate, premiumOf, SIZE_LABEL, STAGE_LABEL, type FoIdea, type FoPlay, type OptionChain, type Stage } from '@ichimoku/core';
+import { ApiError, api } from './api';
+import { ErrorBlock, Star } from './components';
+import { useMarket, useQuoteMap, useSnapshot } from './data';
 import { ago, rupees } from './format';
+import { buildScan, type ScanRow, type SizeFilter } from './scan';
+import { StageBadge } from './Scanner';
+import { Chip, Info, MobileSort, Segmented, SortHead, sortBy, useSort } from './table';
+import { cx } from './ui';
 
-const GRID = 'sm:grid-cols-[1.4fr_1fr_0.7fr_0.9fr_0.8fr_0.5fr_0.5fr_1.1fr_1fr]';
-const shortDate = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+type Dir = 'bull' | 'bear';
+type StageF = 'all' | 'early' | Stage;
+interface Row { x: ScanRow; i: FoIdea }
 
-type Filter = 'confirmed' | 'fresh' | 'near';
-const FILTERS: Record<Filter, { label: string; test: (r: SnapshotRow) => boolean }> = {
-  confirmed: { label: 'Confirmed', test: (r) => Math.abs(r.conf) === 1 && Math.sign(r.conf) === Math.sign(r.score) },
-  fresh: { label: 'Fresh ≤5d', test: (r) => r.age > 0 && r.age <= 5 },
-  near: { label: 'Near Kijun (≤3%)', test: (r) => Math.abs(r.kijunPct) <= 3 },
+const shortDate = (d: string | null) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '—');
+const inr = (n: number | null | undefined) => (n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`);
+const sp = (n: number | null | undefined, d = 1) => (n == null || !Number.isFinite(n) ? '—' : `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n).toFixed(d)}%`);
+const tone = (n: number | null | undefined) => (n == null || Math.abs(n) < 0.05 ? 'text-muted' : n > 0 ? 'text-bull' : 'text-bear');
+
+const PLAY_TEXT: Record<FoPlay, Record<Dir, string>> = {
+  buy: {
+    bull: 'Buy a call (CE). You pay the premium, which is the most you can lose. The stock must rise before expiry, so trends that are just starting rank first.',
+    bear: 'Buy a put (PE). You pay the premium, which is the most you can lose. The stock must fall before expiry, so downtrends that are just starting rank first.',
+  },
+  sell: {
+    bull: 'Sell a put (PE) below support. You collect the premium and keep it if the stock stays above the strike until expiry. Losses grow if it breaks down, so only confirmed uptrends with room to the strike are listed.',
+    bear: 'Sell a call (CE) above resistance. You collect the premium and keep it if the stock stays below the strike until expiry. Losses grow if it rallies, so only confirmed downtrends with room to the strike are listed.',
+  },
+  futures: {
+    bull: 'Buy the future. One lot moves rupee for rupee with the stock: the loss at the stop and the typical gain are shown per lot.',
+    bear: 'Sell the future. One lot gains as the stock falls: the loss at the stop and the typical fall are shown per lot.',
+  },
 };
 
-/**
- * Min/max filters for every column. Values are the row's figures at the last close (the same ones the list is
- * ordered by); during the session the row shows live figures, which can differ slightly.
- */
-interface RangeDef { label: string; unit: string; get: (x: Row) => number | null; step: number }
-const RANGES = {
-  score: { label: 'Score (strength, 0-7)', unit: '', get: (x) => Math.abs(displayScore(x.r.score)), step: 1 },
-  price: { label: 'Price', unit: '₹', get: (x) => x.r.close, step: 10 },
-  today: { label: 'Today', unit: '%', get: (x) => (x.r.prevClose ? ((x.r.close - x.r.prevClose) / x.r.prevClose) * 100 : null), step: 0.5 },
-  move: { label: 'Expected move', unit: '%', get: (x) => x.f.upside, step: 0.5 },
-  days: { label: 'Move within (sessions)', unit: 'd', get: (x) => x.f.days, step: 1 },
-  risk: { label: 'Risk to stop', unit: '%', get: (x) => x.f.risk, step: 0.5 },
-  rr: { label: 'Reward : risk', unit: '×', get: (x) => x.f.rr, step: 0.1 },
-  win: { label: 'Win chance', unit: '%', get: (x) => (x.f.win != null ? x.f.win * 100 : null), step: 5 },
-  sample: { label: 'Past signals', unit: '', get: (x) => x.f.n, step: 1 },
-  lot: { label: 'Lot size', unit: 'qty', get: (x) => x.f.lot, step: 25 },
-  value: { label: 'Contract value', unit: '₹', get: (x) => x.f.contractValue, step: 50_000 },
-  riskLot: { label: 'Risk per lot', unit: '₹', get: (x) => x.f.riskPerLot, step: 5_000 },
-  rewardLot: { label: 'Reward per lot', unit: '₹', get: (x) => x.f.rewardPerLot, step: 5_000 },
-  expiry: { label: 'Sessions to expiry', unit: 'd', get: (x) => x.f.sessionsToExpiry, step: 1 },
-  kijun: { label: 'Distance from Kijun', unit: '%', get: (x) => Math.abs(x.r.kijunPct), step: 0.5 },
-  age: { label: 'Signal age', unit: 'd', get: (x) => x.r.age, step: 1 },
-  turnover: { label: 'Daily traded value', unit: '₹ Cr', get: (x) => x.r.turnoverCr, step: 10 },
-} satisfies Record<string, RangeDef>;
-type RangeKey = keyof typeof RANGES;
-type Ranges = Partial<Record<RangeKey, { min?: number; max?: number }>>;
-const inRanges = (x: Row, rg: Ranges) =>
-  (Object.entries(rg) as [RangeKey, { min?: number; max?: number }][]).every(([k, { min, max }]) => {
-    if (min == null && max == null) return true;
-    const v = (RANGES[k] as RangeDef).get(x);
-    if (v == null) return false; // a filter on a value the row does not have excludes it
-    return (min == null || v >= min) && (max == null || v <= max);
-  });
+type SortKey = 'fit' | 'stock' | 'today' | 'score' | 'stage' | 'move' | 'risk' | 'rr' | 'win' | 'cushion' | 'expiry' | 'lot';
+const SORT_LABEL: Record<SortKey, string> = { fit: 'Fit', score: 'Score', stage: 'Stage (early first)', move: 'Move', risk: 'Risk', rr: 'Reward : risk', win: 'Win chance', cushion: 'Cushion', expiry: 'Sessions to expiry', lot: 'Per lot', today: 'Today %', stock: 'Most traded' };
+const SORT_KEYS = Object.keys(SORT_LABEL) as SortKey[];
+const STAGE_RANK: Record<Stage, number> = { STARTING: 6, FRESH: 5, PULLBACK: 4, TRENDING: 3, BUILDING: 2, EXTENDED: 1, NONE: 0 };
 
-const SORTS = {
-  best: 'Best setups', score_desc: 'Score: high to low', score_asc: 'Score: low to high',
-  rr: 'Reward : risk', win: 'Win chance', move: 'Expected move', risk: 'Lowest risk', riskLot: 'Lowest risk per lot',
-  rewardLot: 'Highest reward per lot', value: 'Smallest contract', expiry: 'Most time to expiry', turnover: 'Most traded',
-} as const;
-/** Column sorts: [metric, direction] (1 = high first). */
-const COLUMN_SORT: Partial<Record<keyof typeof SORTS, [RangeKey, 1 | -1]>> = {
-  rr: ['rr', 1], win: ['win', 1], move: ['move', 1], risk: ['risk', -1], riskLot: ['riskLot', -1], rewardLot: ['rewardLot', 1], value: ['value', -1], expiry: ['expiry', 1], turnover: ['turnover', 1],
+function value(r: Row, k: SortKey): number | null {
+  const { x, i } = r;
+  switch (k) {
+    case 'fit': return i.fit;
+    case 'stock': return x.r.turnoverCr;
+    case 'today': return x.today;
+    case 'score': return Math.abs(x.score);
+    case 'stage': return STAGE_RANK[x.stage] * 10 + (x.stageLive ? 5 : 0) - (x.r.age || 0) / 100;
+    case 'move': return i.upside;
+    case 'risk': return i.risk;
+    case 'rr': return i.rr;
+    case 'win': return i.win;
+    case 'cushion': return i.cushionAtr;
+    case 'expiry': return i.sessionsToExpiry;
+    case 'lot': return i.play === 'futures' ? i.riskPerLot : i.contractValue;
+  }
+}
+
+const GRIDS: Record<FoPlay, string> = {
+  buy: 'grid-cols-[1.5fr_1fr_0.7fr_1fr_1.25fr_0.95fr_0.85fr_0.55fr_0.55fr_0.55fr]',
+  sell: 'grid-cols-[1.5fr_1fr_0.7fr_1fr_1.25fr_0.9fr_0.9fr_0.7fr_0.55fr_0.55fr]',
+  futures: 'grid-cols-[1.5fr_1fr_0.7fr_1fr_0.95fr_0.85fr_0.55fr_0.55fr_1.15fr_0.55fr]',
 };
-type SortKey = keyof typeof SORTS;
 
-interface Row {
-  r: SnapshotRow;
-  f: FoSetup;
-}
-
-/** Close-score order: stronger trend first (whole points, either direction), then reward:risk x win chance. */
-function order(a: Row, b: Row) {
-  return Math.floor(Math.abs(b.r.score)) - Math.floor(Math.abs(a.r.score)) || (setupStrength(b.f) ?? -1) - (setupStrength(a.f) ?? -1) || b.r.turnoverCr - a.r.turnoverCr;
-}
-
-function FoRow({ r, q, planStop, showSide }: { r: SnapshotRow; q?: Quote; planStop?: number; showSide: boolean }) {
-  const b = toBoardRow(r, q, undefined);
-  const pv = priceView(r, q);
-  const f = foSetup(r, { price: b.ltp, planStopPct: planStop });
-  if (!f) return null;
-  const short = f.side === 'short';
-  const live = b.now ? displayScore(b.now.score) : null;
-  const close = displayScore(r.score);
-  const turned = live != null && Math.sign(live) !== Math.sign(close) && live !== 0;
-  const moveTone = short ? 'text-bear' : 'text-bull';
+function FitBadge({ i }: { i: FoIdea }) {
   return (
-    <li className="flex items-center gap-1 border-b border-line py-2 pr-2">
-      <Star row={r} price={q?.ltp} className="!size-11" />
-      <Link to="/stock/$key" params={{ key: r.key }} className={`grid min-w-0 flex-1 grid-cols-2 items-center gap-x-3 gap-y-1 ${GRID}`}>
-        <span className="min-w-0">
-          <span className="flex items-center gap-1.5 truncate font-semibold">
-            {r.sym}
-            {showSide && <span className={`rounded px-1 text-[10px] font-semibold ${short ? 'bg-bear/15 text-bear' : 'bg-bull/15 text-bull'}`}>{short ? 'SHORT' : 'LONG'}</span>}
+    <span title={i.fitParts.map((p) => `${p.label} ${p.points > 0 ? '+' : ''}${p.points}`).join(' · ') || 'No points'} className={cx('num inline-flex min-w-9 justify-center rounded-md px-1.5 py-0.5 text-xs font-bold', i.fit >= 60 ? 'bg-bull/15 text-bull' : i.fit >= 40 ? 'bg-surface2 text-fg' : 'text-muted')}>
+      {i.fit}
+    </span>
+  );
+}
+
+function IdeaCell({ i }: { i: FoIdea }) {
+  return (
+    <span className="min-w-0">
+      <span className={cx('num block truncate font-semibold', i.action === 'SELL' ? 'text-warn' : 'text-accent')}>{i.label}</span>
+      <span className="block truncate text-[11px] text-muted" title={i.expiryNote ?? undefined}>{shortDate(i.expiry)}{i.expiryNote ? ' (next)' : ''} · {i.sessionsToExpiry} sessions</span>
+    </span>
+  );
+}
+
+function FoRow({ row, play, open, onToggle }: { row: Row; play: FoPlay; open: boolean; onToggle: () => void }) {
+  const { x, i } = row;
+  const r = x.r;
+  const fall = i.dir < 0;
+  const s = displayScore(x.score);
+  const cells = (
+    <>
+      <span className="min-w-0">
+        <span className="flex items-center gap-1 truncate font-semibold">{r.sym}<span className="text-[10px] font-normal text-muted">{SIZE_LABEL[x.size]}</span></span>
+        <span className="block truncate text-[11px] text-muted">lot {i.lot.toLocaleString('en-IN')} · ₹{r.turnoverCr.toLocaleString('en-IN')} Cr/day</span>
+      </span>
+      <span>
+        <span className="num block">{rupees(x.b.ltp)}</span>
+        <span className={cx('num block text-[11px]', tone(x.today))}>{sp(x.today, 2)}</span>
+      </span>
+      <span title={x.live ? `Live score ${s}, last close ${displayScore(x.closeScore)}` : `Score at the last close`}>
+        <span className={cx('num font-semibold', s < 0 ? 'text-bear' : 'text-bull')}>{s}</span><span className="text-muted">/7</span>
+        <span className="block text-[11px] text-muted">{r.conf === i.dir ? '✔ confirmed' : 'not confirmed'}</span>
+      </span>
+      <span className="min-w-0"><StageBadge x={x} /><span className="block truncate text-[11px] text-muted">{r.age > 0 ? `${r.age}d old` : x.start?.reasons[0] ?? ''}</span></span>
+      {play !== 'futures' && <IdeaCell i={i} />}
+      {play === 'sell' ? (
+        <>
+          <span title="Distance from the price to the sold strike">
+            <span className="num block font-semibold">{i.cushionPct != null ? `${i.cushionPct.toFixed(1)}%` : '—'}</span>
+            <span className={cx('num block text-[11px]', i.cushionAtr == null ? 'text-muted' : i.cushionAtr >= 2 ? 'text-bull' : i.cushionAtr < 1 ? 'text-bear' : 'text-muted')}>{i.cushionAtr != null ? `${i.cushionAtr.toFixed(1)} ATR` : ''}</span>
           </span>
-          <span className="block truncate text-xs text-muted" title={f.expiryNote ?? undefined}>
-            lot {f.lot} · {shortDate(f.expiry)}{f.expiryNote ? ' (next)' : ''} · {f.sessionsToExpiry}d
+          <span title="The trend's stop: if price closes beyond it, the view is wrong. The strike sits at or beyond it.">
+            <span className="num block">{rupees(i.stop)}</span>
+            <span className="num block text-[11px] text-muted">{i.risk != null ? `${i.risk.toFixed(1)}% away` : ''}</span>
           </span>
-        </span>
-        <span className="text-right sm:text-left">
-          <span className="num block">{rupees(b.ltp)}</span>
-          <Change quote={q && pv.todayPct != null ? { change: pv.changeAbs, changePct: pv.todayPct } : undefined} row={r} className="block text-xs" />
-        </span>
-        <span className="text-sm" title={`Ichimoku score in whole points; negative = bearish. Last close ${close}${hasHalfPoint(r.score) ? ' (+½)' : ''}.${b.now ? ` Live (provisional) ${live}.` : ''}`}>
-          <span className={`num font-semibold ${(live ?? close) < 0 ? 'text-bear' : ''}`}>{live ?? close}</span>
-          <span className="text-muted">/7</span>
-          <span className="block text-[11px] text-muted">{live != null ? <>live · close {close}</> : Math.abs(r.conf) === 1 ? 'confirmed' : 'not confirmed'}</span>
-          {turned && <span className="block text-[11px] text-warn">trend flipped today</span>}
-        </span>
-        <span className="text-sm" title={short ? 'Typical best fall after this stock’s past bearish signals, traded short (blended with all F&O stocks).' : 'Typical best gain after this stock’s past signals (blended with all stocks).'}>
-          {f.upside != null ? (
-            <>
-              <span className={`num block font-semibold ${moveTone}`}>{short ? '−' : '+'}{f.upside.toFixed(1)}%</span>
-              {f.expectedBy && <span className="block text-[11px] text-muted">by {shortDate(f.expectedBy)}</span>}
-            </>
-          ) : (
-            <span className="text-muted" title="Appears after the next daily run">—</span>
-          )}
-        </span>
-        <span className="text-sm" title={`Stop ${f.stop != null ? rupees(f.stop) : '—'} (${short ? 'above' : 'below'} the price: Kijun or 1.75 ATR, whichever is tighter; never closer than one ATR)`}>
-          {f.risk != null ? <span className="num block text-bear">{f.risk.toFixed(1)}%</span> : <span className="text-muted">—</span>}
-          {f.stop != null && <span className="num block text-[11px] text-muted">SL {rupees(f.stop)}</span>}
-        </span>
-        <span className={`num text-sm ${f.rr == null ? 'text-muted' : f.rr >= 2 ? 'font-semibold text-bull' : f.rr >= 1.2 ? '' : 'text-muted'}`}><span className="text-[11px] text-muted sm:hidden">reward </span>{f.rr != null ? `${f.rr.toFixed(1)}×` : '—'}</span>
-        <span className={`num text-sm ${f.win == null ? 'text-muted' : f.win >= 0.4 ? 'font-semibold text-bull' : f.win >= 0.3 ? '' : 'text-muted'}`} title={`Share of ${f.n} past ${short ? 'short' : 'long'} signals on this stock (blended) that moved 5% before the stop`}>
-          <span className="text-[11px] text-muted sm:hidden">win </span>{f.win != null ? `${Math.round(f.win * 100)}%` : '—'}
-        </span>
-        <span className="text-xs" title="One futures lot at the current price. Margin is set by the exchange and your broker (often 15-25% of the contract value): check it before trading.">
-          <span className="num block text-sm">{inr(f.contractValue)}</span>
-          <span className="num block text-muted">
-            {f.riskPerLot != null && <span className="text-bear">−{inr(f.riskPerLot)}</span>}
-            {f.rewardPerLot != null && <> / <span className="text-bull">+{inr(f.rewardPerLot)}</span></>}
+          <span className="num">{i.sessionsToExpiry}d</span>
+        </>
+      ) : (
+        <>
+          <span title={`Typical best ${fall ? 'fall' : 'gain'} after ${i.n} past signals (blended with all F&O stocks)`}>
+            <span className={cx('num block font-semibold', fall ? 'text-bear' : 'text-bull')}>{i.upside != null ? `${fall ? '−' : '+'}${i.upside.toFixed(1)}%` : '—'}</span>
+            <span className={cx('block text-[11px]', i.timeFit === 'tight' ? 'text-warn' : 'text-muted')}>{i.target != null ? `${rupees(i.target)} by ${shortDate(i.expectedBy)}` : ''}</span>
           </span>
+          <span title="Exit if the stock reaches this level">
+            <span className="num block text-bear">{i.risk != null ? `${i.risk.toFixed(1)}%` : '—'}</span>
+            <span className="num block text-[11px] text-muted">SL {rupees(i.stop)}</span>
+          </span>
+          <span className={cx('num', i.rr == null ? 'text-muted' : i.rr >= 2 ? 'font-semibold text-bull' : '')}>{i.rr != null ? `${i.rr.toFixed(1)}×` : '—'}</span>
+        </>
+      )}
+      <span className={cx('num', i.win == null ? 'text-muted' : i.win >= 0.4 ? 'font-semibold text-bull' : '')} title={`${i.n} past ${fall ? 'short' : 'long'} signals on this stock`}>{i.win != null ? `${Math.round(i.win * 100)}%` : '—'}</span>
+      {play === 'futures' && (
+        <span title="One lot at the current price: loss at the stop / typical gain. Margin is set by the exchange and your broker.">
+          <span className="num block">{inr(i.contractValue)}</span>
+          <span className="num block text-[11px]"><span className="text-bear">−{inr(i.riskPerLot)}</span> / <span className="text-bull">+{inr(i.rewardPerLot)}</span></span>
         </span>
-        <span className="text-xs" title={short ? 'Bearish idea: short the future, or buy an at-the-money put (risk limited to the premium).' : 'Bullish idea: buy the future, or buy an at-the-money call (risk limited to the premium).'}>
-          {f.atmStrike != null ? (
-            <>
-              <span className="num block text-sm font-semibold">{f.atmStrike} {f.optionType}</span>
-              <span className="block text-muted">or {short ? 'short' : 'long'} FUT</span>
-            </>
-          ) : (
-            <span className="text-muted">{short ? 'short' : 'long'} FUT</span>
-          )}
-        </span>
-      </Link>
+      )}
+      <span className="flex justify-end"><FitBadge i={i} /></span>
+    </>
+  );
+  return (
+    <li className="border-b border-line">
+      <div className="flex items-center gap-1 pr-1">
+        <Star row={r} price={x.q?.ltp} className="!size-10 shrink-0" />
+        <button type="button" onClick={onToggle} aria-expanded={open} className={cx('hidden min-w-0 flex-1 items-center gap-x-2 py-2 text-left text-sm sm:grid', GRIDS[play])}>{cells}</button>
+        <button type="button" onClick={onToggle} aria-expanded={open} className="min-w-0 flex-1 py-2 text-left sm:hidden">
+          <span className="flex items-center gap-1.5"><b>{r.sym}</b><StageBadge x={x} /><span className="ml-auto num text-sm">{rupees(x.b.ltp)}</span></span>
+          <span className="mt-0.5 flex items-center gap-2 text-xs"><span className={cx('num font-semibold', i.action === 'SELL' ? 'text-warn' : 'text-accent')}>{i.label}</span><span className="text-muted">{shortDate(i.expiry)}</span><span className="ml-auto"><FitBadge i={i} /></span></span>
+          <span className="mt-0.5 flex gap-2 text-xs text-muted">
+            {play === 'sell' ? <span>Cushion <b className="num text-fg">{i.cushionPct?.toFixed(1) ?? '—'}%</b></span> : <span>Move <b className="num text-fg">{i.upside != null ? `${fall ? '−' : '+'}${i.upside.toFixed(1)}%` : '—'}</b></span>}
+            <span>SL <b className="num text-fg">{rupees(i.stop)}</b></span>
+            <span>Win <b className="num text-fg">{i.win != null ? `${Math.round(i.win * 100)}%` : '—'}</b></span>
+          </span>
+        </button>
+        <span aria-hidden className={cx('w-4 shrink-0 text-center text-xs text-muted transition-transform', open && 'rotate-90')}>›</span>
+      </div>
+      {open && <Detail row={row} />}
     </li>
+  );
+}
+
+/** Opened row: the idea in words, live premium from the option chain, and a few strikes around it. */
+function Detail({ row }: { row: Row }) {
+  const { x, i } = row;
+  const chain = useQuery({
+    queryKey: ['chain', x.r.key, i.expiry],
+    queryFn: () => api<OptionChain>(`/api/market/chain/${encodeURIComponent(x.r.key)}?expiry=${i.expiry}`, { timeoutMs: 12_000 }),
+    enabled: i.play !== 'futures',
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+    retry: false,
+  });
+  const p = premiumOf(i, chain.data);
+  const fall = i.dir < 0;
+  const ladder = useMemo(() => {
+    if (!chain.data || i.strike == null) return [];
+    const rows = chain.data.rows;
+    const at = rows.findIndex((r) => Math.abs(r.strike - i.strike!) < 1e-6);
+    return at < 0 ? [] : rows.slice(Math.max(0, at - 3), at + 4);
+  }, [chain.data, i.strike]);
+  const side = i.optionType === 'CE' ? 'ce' : 'pe';
+  return (
+    <div className="mb-2 ml-11 mr-5 grid gap-3 rounded-xl border border-line bg-surface p-3 text-sm sm:grid-cols-2">
+      <div className="space-y-1">
+        <p className="font-semibold">{i.label} · {shortDate(i.expiry)} expiry · lot {i.lot.toLocaleString('en-IN')}</p>
+        {i.play === 'buy' && <p className="text-muted">Thesis: {x.r.sym} {fall ? 'falls' : 'rises'} towards <b className="text-fg">{rupees(i.target)}</b> ({fall ? '−' : '+'}{i.upside?.toFixed(1) ?? '—'}%, typical by {shortDate(i.expectedBy)}). Exit if it {fall ? 'rises above' : 'falls below'} <b className="text-fg">{rupees(i.stop)}</b>. {i.timeFit === 'tight' && <span className="text-warn">The typical move takes about as long as the time left: consider the next expiry.</span>}</p>}
+        {i.play === 'sell' && <p className="text-muted">Thesis: {x.r.sym} stays {fall ? 'below' : 'above'} <b className="text-fg">{i.strike}</b> until expiry. The trend breaks at <b className="text-fg">{rupees(i.stop)}</b>: buy the option back if it closes {fall ? 'above' : 'below'} it. Cushion {i.cushionPct?.toFixed(1)}% ({i.cushionAtr?.toFixed(1)} normal days&apos; range).</p>}
+        {i.play === 'futures' && <p className="text-muted">{i.action === 'BUY' ? 'Long' : 'Short'} 1 lot = {inr(i.contractValue)} of stock. Loss at the stop {rupees(i.stop)}: <b className="text-bear">−{inr(i.riskPerLot)}</b>. Typical {fall ? 'fall' : 'gain'}: <b className="text-bull">+{inr(i.rewardPerLot)}</b>. Margin is set by the exchange and your broker (check before trading). A stop does not protect against a gap.</p>}
+        <p className="text-xs text-muted">Fit {i.fit}: {i.fitParts.map((q) => `${q.label} ${q.points > 0 ? '+' : ''}${q.points}`).join(' · ') || 'no points'}.</p>
+        <p className="text-xs text-muted">{x.stageWhy}</p>
+        <Link to="/stock/$key" params={{ key: x.r.key }} className="inline-block text-xs underline">Open {x.r.sym} chart and plan →</Link>
+      </div>
+      {i.play !== 'futures' && (
+        <div>
+          <p className="mb-1 flex items-center gap-1 font-semibold">Premium <Info id="premium" /></p>
+          {chain.isLoading ? <p className="text-muted">Loading option chain…</p> : chain.isError ? (
+            <p className="text-muted">Option chain unavailable ({chain.error instanceof ApiError ? chain.error.code : 'error'}). Check the premium at your broker.</p>
+          ) : !p ? <p className="text-muted">No price for this strike in the chain yet.</p> : (
+            <>
+              <p>
+                <b className="num">₹{p.ltp!.toFixed(2)}</b>{p.bid != null && p.ask != null && <span className="text-muted"> (bid {p.bid} / ask {p.ask}{p.spreadPct != null ? `, spread ${p.spreadPct}%` : ''})</span>}
+              </p>
+              <p className="text-muted">
+                {i.action === 'BUY' ? <>Cost per lot <b className="text-fg">{inr(p.perLot)}</b> (max loss) · breakeven {rupees(p.breakeven)}</> : <>Credit per lot <b className="text-fg">{inr(p.perLot)}</b> · breakeven {rupees(p.breakeven)} · losses beyond that are open-ended</>}
+              </p>
+              <p className="text-xs text-muted">OI {p.oi?.toLocaleString('en-IN') ?? '—'} · IV {p.iv != null ? `${p.iv.toFixed(1)}%` : '—'} · delta {p.delta?.toFixed(2) ?? '—'}{p.pop != null ? ` · PoP ${p.pop.toFixed(0)}% (Upstox estimate)` : ''}{chain.data?.pcr != null ? ` · PCR ${chain.data.pcr}` : ''}</p>
+              {ladder.length > 0 && (
+                <table className="mt-2 w-full text-xs">
+                  <thead className="text-muted"><tr><th className="text-left font-normal">Strike</th><th className="text-right font-normal">{i.optionType} premium</th><th className="text-right font-normal">OI</th><th className="text-right font-normal">PoP</th></tr></thead>
+                  <tbody>
+                    {ladder.map((r) => {
+                      const o = r[side];
+                      return (
+                        <tr key={r.strike} className={cx(Math.abs(r.strike - i.strike!) < 1e-6 && 'font-semibold text-fg', 'num')}>
+                          <td>{r.strike}</td><td className="text-right">{o?.ltp?.toFixed(2) ?? '—'}</td><td className="text-right">{o?.oi?.toLocaleString('en-IN') ?? '—'}</td><td className="text-right">{o?.pop != null ? `${o.pop.toFixed(0)}%` : '—'}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
 export function Fno() {
   const snap = useSnapshot();
   const market = useMarket();
-  const [side, setSide] = useState<FoSide>('long');
-  const [filters, setFilters] = useState<Set<Filter>>(new Set(['confirmed']));
+  const quotes = useQuoteMap(market.tokenValid && !!snap.data);
+  const [play, setPlay] = useState<FoPlay>(() => (localStorage.getItem('fno:play') as FoPlay) || 'buy');
+  const [dir, setDir] = useState<Dir>(() => (localStorage.getItem('fno:dir') as Dir) || 'bull');
+  const [stage, setStage] = useState<StageF>('all');
+  const [size, setSize] = useState<SizeFilter>('all');
+  const [confirmed, setConfirmed] = useState(false);
   const [search, setSearch] = useState('');
-  const [sort, setSort] = useState<SortKey>('best');
-  const [ranges, setRanges] = useState<Ranges>({});
-  const activeRanges = Object.values(ranges).filter((v) => v && (v.min != null || v.max != null)).length;
+  const [open, setOpen] = useState<string | null>(null);
+  const { sort, toggle, set } = useSort<SortKey>('fno', { key: 'fit', dir: 'desc' }, SORT_KEYS);
   const planStops = useMemo(() => new Map((snap.data?.plans ?? []).map((p) => [p.key, p.stopPct])), [snap.data]);
+  const today = istDate(Date.now());
 
-  const { rows, counts, total } = useMemo(() => {
-    const fo = (snap.data?.rows ?? []).filter((r) => r.fo);
-    const withSetup: Row[] = fo.map((r) => ({ r, f: foSetup(r, { planStopPct: planStops.get(r.key) }) })).filter((x): x is Row => !!x.f);
-    const q = search.trim().toLowerCase();
-    const pass = (x: Row) => (q ? x.r.sym.toLowerCase().includes(q) || x.r.name.toLowerCase().includes(q) : [...filters].every((k) => FILTERS[k].test(x.r)) && inRanges(x, ranges));
-    const counts = { long: withSetup.filter((x) => x.f.side === 'long' && pass(x)).length, short: withSetup.filter((x) => x.f.side === 'short' && pass(x)).length };
-    return { rows: withSetup.filter((x) => (q || x.f.side === side) && pass(x)).sort(order), counts, total: fo.length };
-  }, [snap.data, planStops, side, filters, search, ranges]);
-
-  const keys = useMemo(() => rows.slice(0, 200).map((x) => x.r.key), [rows]);
-  const live = useLiveQuotes(keys, market.tokenValid && !!snap.data);
-  const qmap = useMemo(() => new Map((live.data?.quotes ?? []).map((q) => [q.key, q])), [live.data]);
-  // Score sorts use the score the row shows: live during the session, else the last close. Strength = distance from 0,
-  // so on the Short tab -7 counts as the highest score.
-  const sorted = useMemo(() => {
-    if (sort === 'best') return rows;
-    const col = COLUMN_SORT[sort];
-    if (col) {
-      const [k, dir] = col;
-      const v = (x: Row) => (RANGES[k] as RangeDef).get(x);
-      return [...rows].sort((a, b) => {
-        const [x, y] = [v(a), v(b)];
-        if (x == null || y == null) return (x == null ? 1 : 0) - (y == null ? 1 : 0) || order(a, b);
-        return dir * (y - x) || order(a, b);
-      });
+  const scan = useMemo(() => (snap.data ? buildScan(snap.data.rows.filter((r) => r.fo), quotes.map, planStops) : []), [snap.data, quotes.map, planStops]);
+  const ideas = useMemo(
+    () => scan.map((x) => ({ x, i: foIdea(x.r, play, { price: x.b.ltp, score: x.score, stage: x.stage, rvol: x.rvol, planStopPct: x.dir > 0 ? planStops.get(x.r.key) : null, today }) })).filter((y): y is Row => !!y.i),
+    [scan, play, planStops, today],
+  );
+  const q = search.trim().toLowerCase();
+  const base = useMemo(
+    () => ideas.filter(({ x, i }) => (q ? x.r.sym.toLowerCase().includes(q) || x.r.name.toLowerCase().includes(q) : (i.dir > 0) === (dir === 'bull') && (size === 'all' || x.size === size) && (!confirmed || x.r.conf === i.dir))),
+    [ideas, q, dir, size, confirmed],
+  );
+  const counts = useMemo(() => {
+    const c: Record<string, number> = { all: base.length, early: 0 };
+    for (const { x } of base) {
+      c[x.stage] = (c[x.stage] ?? 0) + 1;
+      if (x.stage === 'STARTING' || x.stage === 'FRESH') c.early!++;
     }
-    const shown = (r: SnapshotRow) => toBoardRow(r, qmap.get(r.key), undefined).score;
-    const dir = sort === 'score_desc' ? 1 : -1;
-    return [...rows]
-      .map((x) => ({ x, s: Math.abs(displayScore(shown(x.r))) }))
-      .sort((a, b) => dir * (b.s - a.s) || order(a.x, b.x))
-      .map((y) => y.x);
-  }, [rows, sort, qmap]);
+    return c;
+  }, [base]);
+  const rows = useMemo(() => {
+    const kept = q ? base : base.filter(({ x }) => stage === 'all' || (stage === 'early' ? x.stage === 'STARTING' || x.stage === 'FRESH' : x.stage === stage));
+    return sortBy(kept, (r) => value(r, sort.key), sort.dir, (a, b) => b.i.fit - a.i.fit || b.x.r.turnoverCr - a.x.r.turnoverCr);
+  }, [base, q, stage, sort]);
 
   if (snap.isLoading) return <p className="text-muted">Loading…</p>;
   if (snap.isError) return <ErrorBlock code={snap.error instanceof ApiError ? snap.error.code : 'network'} onRetry={() => snap.refetch()} />;
   const d = snap.data!;
-  const toggle = (k: Filter) => setFilters((s) => {
-    const n = new Set(s);
-    if (n.has(k)) n.delete(k);
-    else n.add(k);
-    return n;
-  });
+  const total = d.rows.filter((r) => r.fo).length;
+  const choose = (p: FoPlay) => { setPlay(p); localStorage.setItem('fno:play', p); setOpen(null); };
+  const chooseDir = (v: Dir) => { setDir(v); localStorage.setItem('fno:dir', v); setOpen(null); };
+  const H = (k: SortKey, label: string, info?: Parameters<typeof SortHead>[0]['info'], align?: 'right') => <SortHead k={k} sort={sort} onSort={toggle} info={info} align={align}>{label}</SortHead>;
+  const fall = dir === 'bear';
+  const stages: StageF[] = play === 'sell' ? ['all', 'FRESH', 'PULLBACK', 'TRENDING', 'EXTENDED'] : ['all', 'early', 'STARTING', 'FRESH', 'PULLBACK', 'TRENDING'];
 
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+      <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h1 className="text-2xl font-semibold tracking-tight">F&amp;O</h1>
-        <span className="text-muted">{total} stocks with futures &amp; options · snapshot {ago(d.asof)}</span>
-        <FreshnessBadge quote={live.data?.quotes.length ? { ts: Math.max(...live.data.quotes.map((q) => q.ts)) } : undefined} marketOpen={market.open} tokenValid={market.tokenValid} />
+        <span className="text-sm text-muted">{total} stocks with futures &amp; options · daily data {ago(d.asof)}{quotes.asof ? <> · prices {market.open ? <span className="text-bull">live</span> : 'last close'} {ago(quotes.asof)}</> : ''}</span>
       </div>
 
       {total === 0 ? (
-        <div className="rounded-xl border border-line p-4 text-sm text-muted">
-          F&amp;O contracts are added by the daily pipeline. They appear after its next run.
-        </div>
+        <div className="rounded-xl border border-line p-4 text-sm text-muted">F&amp;O contracts are added by the daily pipeline. They appear after its next run.</div>
       ) : (
         <>
-          <details className="mb-3 text-xs text-muted">
-            <summary className="cursor-pointer">How to read</summary>
-            <ul className="mt-2 list-disc space-y-1 pl-5">
-              <li><b>Long</b> = bullish score (2 or more): buy the future or an at-the-money call. <b>Short</b> = bearish score (−2 or less): sell the future or buy an at-the-money put.</li>
-              <li><b>Move</b>: typical best move after this stock&apos;s past signals in that direction (blended with all stocks), and by when. Short-side history replays the same rules on the mirrored price series.</li>
-              <li><b>Risk</b>: distance to the stop (SL), <b>Reward</b> = move ÷ risk, <b>Win</b> = share of past signals that moved 5% before the stop.</li>
-              <li><b>Per lot</b>: one futures lot at the current price, then the rupee loss at the stop and the typical best move. Margin is set by the exchange and your broker: check it before trading. Futures are leveraged; a stop is not guaranteed through a gap.</li>
-              <li>When the typical move comes after this month&apos;s expiry, the next-month contract (and its lot) is used.</li>
-              <li>Option premiums are not shown: check the option chain for the strike&apos;s price and liquidity.</li>
-            </ul>
-          </details>
-
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <div role="tablist" aria-label="Direction" className="inline-flex rounded-xl border border-line p-0.5">
-              {(['long', 'short'] as const).map((s) => (
-                <button key={s} role="tab" aria-selected={side === s} onClick={() => setSide(s)} className={`min-h-10 rounded-lg px-3 text-sm font-medium ${side === s ? (s === 'long' ? 'bg-bull/15 text-bull' : 'bg-bear/15 text-bear') : 'text-muted'}`}>
-                  {s === 'long' ? 'Long' : 'Short'} <span className="num text-xs">{counts[s]}</span>
-                </button>
-              ))}
+          <div className="mb-3 grid gap-3 rounded-2xl border border-line bg-surface p-3 sm:grid-cols-[auto_auto_1fr] sm:items-center">
+            <div>
+              <p className="label mb-1 flex items-center gap-1">I want to <Info id="play" /></p>
+              <Segmented label="Play" value={play} onChange={choose} options={[{ k: 'buy', label: 'Buy options' }, { k: 'sell', label: 'Sell options' }, { k: 'futures', label: 'Futures' }]} />
             </div>
-            {(Object.keys(FILTERS) as Filter[]).map((k) => (
-              <button key={k} aria-pressed={filters.has(k)} onClick={() => toggle(k)} className={`min-h-10 rounded-xl border px-3 text-sm ${filters.has(k) ? 'border-fg bg-fg text-bg' : 'border-line text-muted'}`}>{FILTERS[k].label}</button>
-            ))}
-            <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} aria-label="Sort F&O setups" className="min-h-10 rounded-xl border border-line bg-surface px-3 text-sm">
-              {(Object.keys(SORTS) as SortKey[]).map((k) => <option key={k} value={k}>{SORTS[k]}</option>)}
-            </select>
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search F&O stock…" aria-label="Search F&O stocks" className="min-h-10 flex-1 rounded-xl border border-line bg-surface px-3 text-sm sm:max-w-xs" />
+            <div>
+              <p className="label mb-1">My view</p>
+              <Segmented label="Direction" value={dir} onChange={chooseDir} options={[{ k: 'bull', label: play === 'futures' ? 'Bullish (long)' : play === 'buy' ? 'Bullish (CE)' : 'Bullish (sell PE)', tone: 'bull' }, { k: 'bear', label: play === 'futures' ? 'Bearish (short)' : play === 'buy' ? 'Bearish (PE)' : 'Bearish (sell CE)', tone: 'bear' }]} />
+            </div>
+            <p className="text-sm text-muted">{PLAY_TEXT[play][dir]}</p>
           </div>
 
-          <details className="mb-3 rounded-xl border border-line" open={activeRanges > 0 || undefined}>
-            <summary className="flex min-h-10 cursor-pointer items-center gap-2 px-3 text-sm">
-              Column filters{activeRanges > 0 && <span className="rounded-lg bg-fg px-1.5 text-xs text-bg">{activeRanges}</span>}
-              <span className="text-xs text-muted">min / max for every metric</span>
-            </summary>
-            <div className="grid gap-x-4 gap-y-2 border-t border-line p-3 sm:grid-cols-2 lg:grid-cols-3">
-              {(Object.keys(RANGES) as RangeKey[]).map((k) => {
-                const d = RANGES[k] as RangeDef;
-                const cur = ranges[k] ?? {};
-                const set = (which: 'min' | 'max', raw: string) =>
-                  setRanges((r) => ({ ...r, [k]: { ...r[k], [which]: raw.trim() === '' || !Number.isFinite(Number(raw)) ? undefined : Number(raw) } }));
-                return (
-                  <label key={k} className="flex items-center gap-2 text-xs">
-                    <span className="w-36 shrink-0 text-muted">{d.label}{d.unit ? <span className="opacity-70"> ({d.unit})</span> : null}</span>
-                    <input type="number" inputMode="decimal" step={d.step} value={cur.min ?? ''} onChange={(e) => set('min', e.target.value)} placeholder="min" aria-label={`${d.label} minimum`} className="num min-h-9 w-full min-w-0 rounded-lg border border-line bg-surface px-2" />
-                    <input type="number" inputMode="decimal" step={d.step} value={cur.max ?? ''} onChange={(e) => set('max', e.target.value)} placeholder="max" aria-label={`${d.label} maximum`} className="num min-h-9 w-full min-w-0 rounded-lg border border-line bg-surface px-2" />
-                  </label>
-                );
-              })}
-              <div className="flex items-center gap-3 text-xs text-muted sm:col-span-2 lg:col-span-3">
-                <button onClick={() => setRanges({})} disabled={!activeRanges} className="min-h-9 rounded-lg border border-line px-3 text-fg disabled:opacity-40">Clear column filters</button>
-                Filters use last-close figures; rows show live figures during the session. Search ignores filters.
-              </div>
-            </div>
-          </details>
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            {stages.map((s) => (
+              <Chip key={s} on={stage === s} onClick={() => setStage(s)} count={counts[s] ?? 0}>
+                {s === 'all' ? 'All stages' : s === 'early' ? 'Early (Starting + Fresh)' : s === 'STARTING' ? '⚡ Starting' : STAGE_LABEL[s]}
+              </Chip>
+            ))}
+            <Info id="stage" />
+          </div>
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <Segmented label="Size" value={size} onChange={setSize} options={[{ k: 'all', label: 'All sizes' }, { k: 'LARGE', label: 'Large' }, { k: 'MID', label: 'Mid' }, { k: 'SMALL', label: 'Small' }]} />
+            <Chip on={confirmed} onClick={() => setConfirmed(!confirmed)} title="Trend conditions held on the last two closes">✔ Confirmed</Chip>
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search F&O stock…" aria-label="Search F&O stocks" className="min-h-10 min-w-40 flex-1 rounded-xl border border-line bg-transparent px-3 text-sm sm:max-w-xs" />
+            <span className="ml-auto text-sm text-muted">{rows.length} shown</span>
+            <MobileSort sort={sort} set={set} options={SORT_LABEL} />
+          </div>
 
-          <div className={`hidden gap-x-3 border-b border-line pb-2 pl-12 pr-2 text-[11px] uppercase tracking-wide text-muted sm:grid ${GRID}`}>
-            <span>Stock · contract</span><span>Price · today</span><span>Score</span><span>{side === 'short' && !search.trim() ? 'Fall' : 'Move'} · by</span><span>Risk · SL</span><span>Reward</span><span>Win</span><span>Per lot · risk / reward</span><span>Option idea</span>
+          <div role="row" className="label sticky top-0 z-10 hidden items-center gap-1 border-b border-line bg-bg/95 py-2 pr-1 backdrop-blur sm:flex">
+            <span className="w-10 shrink-0" />
+            <span className={cx('grid flex-1 items-center gap-x-2', GRIDS[play])}>
+              {H('stock', 'Stock', 'stock')}{H('today', 'Price', 'price')}{H('score', 'Score', 'score')}{H('stage', 'Stage', 'stage')}
+              {play !== 'futures' && <span className="flex items-center gap-1">Idea <Info id="strike" /></span>}
+              {play === 'sell' ? (
+                <>{H('cushion', 'Cushion', 'cushion')}{H('risk', 'Trend stop', 'risk')}{H('expiry', 'Expiry', 'expiry')}</>
+              ) : (
+                <>{H('move', fall ? 'Fall · by' : 'Move · by', 'upside')}{H('risk', 'Risk · SL', 'risk')}{H('rr', 'R:R', 'rr')}</>
+              )}
+              {H('win', 'Win', 'win')}
+              {play === 'futures' && H('lot', 'Per lot', 'lot')}
+              {H('fit', 'Fit', 'fit', 'right')}
+            </span>
+            <span className="w-4 shrink-0" />
           </div>
           {rows.length === 0 ? (
-            <p className="py-6 text-center text-sm text-muted">No {side} F&amp;O setups match. Try removing a filter.</p>
+            <p className="py-6 text-center text-sm text-muted">No {fall ? 'bearish' : 'bullish'} F&amp;O stocks suit this play with these filters.{play === 'sell' ? ' Selling options needs a score of 4+ (an established trend).' : ''}</p>
           ) : (
-            <ul>{sorted.map((x) => <FoRow key={x.r.key} r={x.r} q={qmap.get(x.r.key)} planStop={x.f.side === 'long' ? planStops.get(x.r.key) : undefined} showSide={!!search.trim()} />)}</ul>
+            <ul>
+              {rows.map((row) => (
+                <Fragment key={row.x.r.key}>
+                  <FoRow row={row} play={play} open={open === row.x.r.key} onToggle={() => setOpen(open === row.x.r.key ? null : row.x.r.key)} />
+                </Fragment>
+              ))}
+            </ul>
           )}
-          <p className="mt-3 text-xs text-muted">Decision support from historical Ichimoku signals, not investment advice. Derivatives can lose more than the margin posted.</p>
+          <p className="mt-3 text-xs text-muted">Decision support from historical Ichimoku signals, not investment advice. Derivatives are leveraged: option sellers and futures traders can lose more than the margin posted. Check margin, premium and liquidity at your broker.</p>
         </>
       )}
     </div>

@@ -25,3 +25,5 @@ export * from './metrics';
 export * from './stockview';
 export * from './deep';
 export * from './fno';
+export * from './momentum';
+export * from './glossary';

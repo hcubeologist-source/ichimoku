@@ -108,3 +108,37 @@ describe('foSetup', () => {
     expect(foSetup({ ...base, score: 1 })).toBeNull();
   });
 });
+
+describe('F&O plays (foIdea)', () => {
+  const base = {
+    key: 'NSE_EQ|X', sym: 'X', name: 'X Ltd', ex: 'NSE', close: 1000, date: '2026-12-10', prevClose: 990, score: 6, band: 'STRONG_BULLISH', conf: 1,
+    cloud: 'ABOVE', kijunPct: 3, atrPct: 2, rvol: 1.4, turnoverCr: 300, liq: 'GOOD', age: 8, moveSince: 4, pos52: 80, rank: 70,
+    exp: { g: 6, d: 4, p: 0.4, n: 20 }, expS: { g: 5, d: 4, p: 0.35, n: 15 },
+    fo: { lot: 500, exp: '2026-12-29', nlot: 500, nexp: '2027-01-27', step: 20 },
+  } as SnapshotRow;
+  it('buyer: ATM call when bullish, put when bearish; levels on the stock', async () => {
+    const { foIdea } = await import('../src');
+    const b = foIdea(base, 'buy', { stage: 'FRESH', rvol: 1.4 })!;
+    expect(b.label).toBe('BUY 1000 CE');
+    expect(b.target).toBe(1060);
+    expect(b.stop).toBeLessThan(1000);
+    expect(b.fit).toBeGreaterThan(50);
+    const p = foIdea({ ...base, score: -6, conf: -1, kijunPct: -3 }, 'buy')!;
+    expect(p.label).toBe('BUY 1000 PE');
+    expect(p.target).toBe(950);
+  });
+  it('seller: put strike at or below the stop, call strike at or above it, cushion in ATRs; needs score 4+', async () => {
+    const { foIdea } = await import('../src');
+    const s = foIdea(base, 'sell', { today: '2026-12-10' })!;
+    expect(s.optionType).toBe('PE');
+    expect(s.strike!).toBeLessThanOrEqual(s.stop!);
+    expect(s.strike! % 20).toBe(0);
+    expect(s.cushionAtr).toBeCloseTo(s.cushionPct! / 2, 1);
+    const c = foIdea({ ...base, score: -6, conf: -1, kijunPct: -3 }, 'sell', { today: '2026-12-10' })!;
+    expect(c.optionType).toBe('CE');
+    expect(c.strike!).toBeGreaterThanOrEqual(c.stop!);
+    expect(foIdea({ ...base, score: 3 }, 'sell')).toBeNull();
+    // Fewer than 3 sessions left in the near month: sellers roll to the next expiry.
+    expect(foIdea(base, 'sell', { today: '2026-12-25' })!.expiry).toBe('2027-01-27');
+  });
+});

@@ -1,34 +1,71 @@
 import { describe, expect, it } from 'vitest';
-import type { SnapshotRow } from '@ichimoku/core';
-import { buildItems } from './scan';
+import type { Quote, SnapshotRow } from '@ichimoku/core';
+import { baseFilter, buildScan, sortScan, stageMatch } from './scan';
 import { DEFAULT_FILTERS } from './store';
 
 const row = (sym: string, o: Partial<SnapshotRow> = {}): SnapshotRow => ({
   key: `NSE_EQ|${sym}`, sym, name: `${sym} Ltd`, ex: 'NSE', close: 100, date: '2026-12-04', prevClose: 99, score: 6, band: 'STRONG_BULLISH', conf: 1,
-  cloud: 'ABOVE', kijunPct: 1, atrPct: 2, rvol: 1.3, turnoverCr: 30, liq: 'GOOD', age: 4, moveSince: 3, pos52: 80, rank: 70, ...o,
+  cloud: 'ABOVE', kijunPct: 1, atrPct: 2, rvol: 1.3, turnoverCr: 30, liq: 'GOOD', age: 8, moveSince: 3, pos52: 80, rank: 70, ...o,
 });
+const NONE = new Map<string, Quote>();
+const syms = (xs: { r: SnapshotRow }[]) => xs.map((x) => x.r.sym);
 
-describe('scanner items', () => {
-  const rows = [
-    row('LOW', { rank: 40 }), row('HIGH', { rank: 90 }),
-    row('WATCH', { band: 'BULLISH_WATCHLIST', score: 4, rank: 50 }),
-    row('BEAR', { band: 'STRONG_BEARISH', score: -6, conf: -1, rank: 0 }),
-    row('POOR', { liq: 'POOR', rank: 5 }),
-  ];
-  it('groups strongest band first, hides bearish by default; best setups only keeps confirmed liquid 6+', () => {
-    const order = (f: Partial<typeof DEFAULT_FILTERS>) => buildItems(rows, { ...DEFAULT_FILTERS, ...f }, []).map((i) => (i.type === 'header' ? `#${i.band}` : i.row.sym));
-    expect(order({ best: false, sort: 'score' })).toEqual(['#STRONG_BULLISH', 'HIGH', 'LOW', 'POOR', '#BULLISH_WATCHLIST', 'WATCH']);
-    expect(order({})).toEqual(['#STRONG_BULLISH', 'HIGH', 'LOW']);
+describe('scanner v2', () => {
+  it('score sort is a flat, strict order on the score shown (no band groups), high to low then low to high', () => {
+    const rows = [row('S4', { score: 4, band: 'BULLISH_WATCHLIST' }), row('S7', { score: 7 }), row('S2', { score: 2, band: 'BUILDING_BULLISH', conf: 0 }), row('S6', { score: 6 }), row('S65', { score: 6.5 })];
+    const all = buildScan(rows, NONE);
+    expect(syms(sortScan(all, 'score', 'desc', 'bull'))).toEqual(['S7', 'S65', 'S6', 'S4', 'S2']);
+    expect(syms(sortScan(all, 'score', 'asc', 'bull'))).toEqual(['S2', 'S4', 'S6', 'S65', 'S7']);
   });
-  it('filters: search finds anything bullish, watchlist, bearish when asked', () => {
-    const syms = (f: Partial<typeof DEFAULT_FILTERS>, w: string[] = []) => buildItems(rows, { ...DEFAULT_FILTERS, ...f }, w).filter((i) => i.type === 'row').map((i) => (i as { row: SnapshotRow }).row.sym);
-    expect(syms({ search: 'wat' })).toEqual(['WATCH']);
-    expect(syms({ watchlistOnly: true }, ['NSE_EQ|BEAR'])).toEqual(['BEAR']);
-    expect(syms({ bands: ['STRONG_BEARISH'], best: false })).toEqual(['BEAR']);
-    expect(syms({ best: false, fresh: true, nearKijun: true, sort: 'score' })).toEqual(['HIGH', 'LOW', 'POOR', 'WATCH']);
+
+  it('sorts on the live score when a live quote exists (the number the row shows)', () => {
+    // Close score 2, but today's quote breaks above every level: the live score is higher than the 6s.
+    const lv = { ca: 90, cb: 95, h8: 101, l8: 96, h25: 101, l25: 92, h51: 101, l51: 85, v20: 1000 };
+    const riser = row('RISE', { score: 2, band: 'BUILDING_BULLISH', conf: 0, cloud: 'INSIDE', lv, date: '2026-12-04' });
+    const flat = row('FLAT', { score: 5, band: 'BULLISH_WATCHLIST' });
+    const ts = Date.parse('2026-12-07T12:00:00+05:30');
+    const q: Quote = { key: riser.key, ltp: 106, prevClose: 100, change: 6, changePct: 6, open: 100, high: 106, low: 99, volume: 3000, ts, receivedAt: ts };
+    const all = buildScan([flat, riser], new Map([[riser.key, q]]));
+    const live = all.find((x) => x.r.sym === 'RISE')!;
+    expect(live.live).toBe(true);
+    expect(live.score).toBeGreaterThan(5);
+    expect(syms(sortScan(all, 'score', 'desc', 'bull'))[0]).toBe('RISE');
   });
-  it('best-setups order: whole score points first, then reward:risk', () => {
-    const r = [row('A', { score: 6.5, kijunPct: 5, exp: { g: 6, d: 4, p: 0.4, n: 10 } }), row('B', { score: 6, kijunPct: 1, exp: { g: 6, d: 4, p: 0.4, n: 10 } }), row('C', { score: 7, kijunPct: 1, exp: { g: 3, d: 4, p: 0.3, n: 10 } })];
-    expect(buildItems(r, DEFAULT_FILTERS, []).filter((i) => i.type === 'row').map((i) => (i as { row: SnapshotRow }).row.sym)).toEqual(['C', 'B', 'A']);
+
+  it('rows without a value sort last in both directions', () => {
+    const all = buildScan([row('A', { exp: { g: 6, d: 4, p: 0.4, n: 10 } }), row('NOEXP'), row('B', { exp: { g: 3, d: 4, p: 0.3, n: 10 } })], NONE);
+    expect(syms(sortScan(all, 'upside', 'desc', 'bull'))).toEqual(['A', 'B', 'NOEXP']);
+    expect(syms(sortScan(all, 'upside', 'asc', 'bull'))).toEqual(['B', 'A', 'NOEXP']);
+  });
+
+  it('large caps rank above thin stocks with the same setup', () => {
+    const big = row('BIG', { turnoverCr: 2000 });
+    const small = row('SMALL', { turnoverCr: 8, liq: 'OKAY' });
+    const all = buildScan([small, big], NONE);
+    expect(syms(sortScan(all, 'rank', 'desc', 'bull'))).toEqual(['BIG', 'SMALL']);
+    expect(all.find((x) => x.r.sym === 'BIG')!.size).toBe('LARGE');
+  });
+
+  it('stages: starting (first close / rising score), fresh, pullback, extended', () => {
+    const all = buildScan([
+      row('FIRST', { conf: 0, age: 1, score: 5 }),
+      row('RISING', { conf: 0, age: 0, score: 4, hist: [0, 1, 2, 3, 3] }),
+      row('FRESH', { age: 3 }),
+      row('PULL', { age: 20, kijunPct: 1.5 }),
+      row('LATE', { age: 20, kijunPct: 9 }),
+    ], NONE);
+    const st = Object.fromEntries(all.map((x) => [x.r.sym, x.stage]));
+    expect(st).toEqual({ FIRST: 'STARTING', RISING: 'STARTING', FRESH: 'FRESH', PULL: 'PULLBACK', LATE: 'EXTENDED' });
+    expect(syms(sortScan(all, 'stage', 'desc', 'bull')).slice(0, 2).sort()).toEqual(['FIRST', 'RISING']);
+  });
+
+  it('filters: trend, liquidity, search covers everything, watchlist', () => {
+    const all = buildScan([row('UP'), row('DOWN', { score: -6, band: 'STRONG_BEARISH', conf: -1 }), row('THIN', { liq: 'POOR' }), row('GOLDBEES', { name: 'GOLD ETF' })], NONE);
+    const f = (o: Partial<typeof DEFAULT_FILTERS>, w: string[] = []) => syms(all.filter((x) => baseFilter(x, { ...DEFAULT_FILTERS, ...o }, new Set(w)) && stageMatch(x, o.stage ?? 'all')));
+    expect(f({})).toEqual(['UP']);
+    expect(f({ trend: 'bear' })).toEqual(['DOWN']);
+    expect(f({ liquidOnly: false })).toEqual(['UP', 'THIN', 'GOLDBEES']);
+    expect(f({ search: 'thin' })).toEqual(['THIN']);
+    expect(f({ watchlistOnly: true }, ['NSE_EQ|DOWN'])).toEqual(['DOWN']);
   });
 });

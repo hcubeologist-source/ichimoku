@@ -231,3 +231,167 @@ export function foSetup(row: SnapshotRow, opts: { price?: number | null; score?:
     optionType: side === 'long' ? 'CE' : 'PE',
   };
 }
+
+export type FoPlay = 'buy' | 'sell' | 'futures';
+
+export interface FitPart { label: string; points: number }
+
+/**
+ * One F&O idea for a stock and a play: buy an option (call when bullish, put when bearish), sell an option (put
+ * below support when bullish, call above resistance when bearish) or trade the future. Levels are on the stock;
+ * option premiums are not in the snapshot (the option chain adds them on demand).
+ */
+export interface FoIdea {
+  play: FoPlay;
+  dir: 1 | -1;
+  action: 'BUY' | 'SELL';
+  /** e.g. "BUY 1500 CE", "SELL 1420 PE", "SELL FUT". */
+  label: string;
+  optionType: 'CE' | 'PE' | null;
+  strike: number | null;
+  expiry: string;
+  expiryNote: string | null;
+  sessionsToExpiry: number;
+  lot: number;
+  price: number;
+  contractValue: number;
+  /** Stock level where the view is wrong (the stop). */
+  stop: number | null;
+  risk: number | null;
+  /** Stock level of the typical move. */
+  target: number | null;
+  upside: number | null;
+  rr: number | null;
+  win: number | null;
+  n: number;
+  days: number | null;
+  expectedBy: string | null;
+  /** Futures: rupees per lot at the stop and at the typical move. */
+  riskPerLot: number | null;
+  rewardPerLot: number | null;
+  /** Option sellers: distance to the strike in % and in ATRs. */
+  cushionPct: number | null;
+  cushionAtr: number | null;
+  /** Option buyers / futures: does the typical move fit before expiry. */
+  timeFit: 'ok' | 'tight' | null;
+  fit: number;
+  fitParts: FitPart[];
+}
+
+export interface IdeaContext {
+  price?: number | null;
+  /** Score to judge direction on (live during the session). */
+  score?: number;
+  stage?: 'STARTING' | 'FRESH' | 'PULLBACK' | 'TRENDING' | 'BUILDING' | 'EXTENDED' | 'NONE';
+  rvol?: number | null;
+  planStopPct?: number | null;
+  today?: string;
+}
+
+const STAGE_FIT: Record<string, number> = { STARTING: 30, FRESH: 25, PULLBACK: 15, TRENDING: 10 };
+
+export function foIdea(row: SnapshotRow, play: FoPlay, ctx: IdeaContext = {}): FoIdea | null {
+  const fo = row.fo;
+  const score = ctx.score ?? row.score;
+  const side = foSideOf(score);
+  if (!fo || !side) return null;
+  const dir: 1 | -1 = side === 'long' ? 1 : -1;
+  if (play === 'sell' && Math.abs(score) < 4) return null; // selling premium needs an established trend
+  const price = ctx.price ?? row.close;
+  const e = dir > 0 ? row.exp : row.expS;
+  const st = dir > 0 ? stopOf(row, price, ctx.planStopPct) : shortStopOf(row, price);
+  const risk = st?.pct ?? null;
+  const upside = e ? e.g : null;
+  const days = e ? Math.max(1, Math.round(e.d)) : null;
+  const expectedBy = days != null && row.date ? addSessions(row.date, days) : null;
+  const today = ctx.today ?? row.date;
+  const nearLeft = sessionsBetween(today, fo.exp);
+  const useNext = !!fo.nexp && (play === 'sell' ? nearLeft < 3 : !!(expectedBy && expectedBy > fo.exp));
+  const expiry = useNext ? fo.nexp! : fo.exp;
+  const lot = useNext ? fo.nlot ?? fo.lot : fo.lot;
+  const sessionsToExpiry = sessionsBetween(today, expiry);
+  const value = r2(price * lot);
+  const optionType: 'CE' | 'PE' | null = play === 'futures' ? null : (play === 'buy') === (dir > 0) ? 'CE' : 'PE';
+  let strike: number | null = null;
+  if (play === 'buy' && fo.step) strike = Math.round(price / fo.step) * fo.step;
+  if (play === 'sell' && fo.step && st) strike = dir > 0 ? Math.floor(st.stop / fo.step) * fo.step : Math.ceil(st.stop / fo.step) * fo.step;
+  const cushionPct = play === 'sell' && strike != null ? r2((Math.abs(price - strike) / price) * 100) : null;
+  const cushionAtr = cushionPct != null && row.atrPct > 0 ? Math.round((cushionPct / row.atrPct) * 10) / 10 : null;
+  const timeFit = play === 'sell' || days == null ? null : days <= sessionsToExpiry - 2 ? 'ok' : 'tight';
+  const win = e ? e.p : null;
+  const rr = upside != null && risk ? r2(upside / risk) : null;
+  const k = dir * row.kijunPct;
+  const confirmed = row.conf === dir;
+
+  const parts: FitPart[] = [];
+  const add = (label: string, points: number) => points && parts.push({ label, points });
+  if (play === 'sell') {
+    add('confirmed trend', confirmed ? 25 : 0);
+    add('established (3+ sessions)', confirmed && row.age >= 3 ? 10 : 0);
+    add(k > 6 ? 'extended from Kijun' : 'not extended', k > 6 ? -20 : 10);
+    add('cushion to strike', cushionAtr == null ? 0 : cushionAtr >= 2 ? 25 : cushionAtr >= 1.5 ? 15 : cushionAtr >= 1 ? 5 : 0);
+    add('time decay (≤15 sessions)', sessionsToExpiry <= 15 ? 10 : 0);
+    add('win chance', win != null ? Math.round(Math.min(1, win / 0.5) * 20) : 0);
+  } else {
+    add(`stage ${ctx.stage?.toLowerCase() ?? ''}`.trim(), STAGE_FIT[ctx.stage ?? ''] ?? 0);
+    add('win chance', win != null ? Math.round(Math.min(1, win / 0.5) * 25) : 0);
+    add('reward : risk', rr != null ? Math.round(Math.min(1, rr / 2.5) * 20) : 0);
+    add('move fits before expiry', timeFit === 'ok' ? 10 : 0);
+    add('volume', ctx.rvol != null && ctx.rvol > 1.2 ? 10 : 0);
+    add('liquidity', row.liq === 'GOOD' ? 5 : 0);
+  }
+  const fit = Math.max(0, Math.min(100, parts.reduce((s, p) => s + p.points, 0)));
+  const action = play === 'sell' ? 'SELL' : play === 'buy' ? 'BUY' : dir > 0 ? 'BUY' : 'SELL';
+  const label = play === 'futures' ? `${action} FUT` : `${action} ${strike ?? 'ATM'} ${optionType}`;
+  return {
+    play, dir, action, label, optionType, strike, expiry, expiryNote: useNext ? (play === 'sell' ? `fewer than 3 sessions left in ${fo.exp}: next month` : `typical move comes after the ${fo.exp} expiry: next month`) : null,
+    sessionsToExpiry, lot, price, contractValue: value,
+    stop: st?.stop ?? null, risk, target: upside != null ? r2(price * (1 + (dir * upside) / 100)) : null, upside, rr, win, n: e?.n ?? 0, days, expectedBy,
+    riskPerLot: play === 'futures' && risk != null ? Math.round((value * risk) / 100) : null,
+    rewardPerLot: play === 'futures' && upside != null ? Math.round((value * upside) / 100) : null,
+    cushionPct, cushionAtr, timeFit, fit, fitParts: parts,
+  };
+}
+
+/** One strike of an option chain (both sides), trimmed to what the F&O page and the MCP show. */
+export interface ChainSide {
+  key: string;
+  ltp: number | null;
+  bid: number | null;
+  ask: number | null;
+  oi: number | null;
+  volume: number | null;
+  iv: number | null;
+  delta: number | null;
+  theta: number | null;
+  /** Upstox's probability of profit estimate, %. */
+  pop: number | null;
+}
+export interface ChainRow {
+  strike: number;
+  ce: ChainSide | null;
+  pe: ChainSide | null;
+}
+export interface OptionChain {
+  key: string;
+  expiry: string;
+  spot: number | null;
+  pcr: number | null;
+  rows: ChainRow[];
+  asof: number;
+}
+
+/**
+ * Premium view of an idea from the chain: for buyers the cost per lot and breakeven; for sellers the credit per lot
+ * and breakeven. Null when the strike is not in the chain or has no price.
+ */
+export function premiumOf(idea: Pick<FoIdea, 'strike' | 'optionType' | 'lot' | 'action'>, chain: OptionChain | null | undefined) {
+  if (!chain || idea.strike == null || !idea.optionType) return null;
+  const row = chain.rows.find((r) => Math.abs(r.strike - idea.strike!) < 1e-6);
+  const side = row ? (idea.optionType === 'CE' ? row.ce : row.pe) : null;
+  if (!side || side.ltp == null || !(side.ltp > 0)) return null;
+  const perLot = Math.round(side.ltp * idea.lot);
+  const breakeven = r2(idea.optionType === 'CE' ? idea.strike + side.ltp : idea.strike - side.ltp);
+  const spreadPct = side.bid != null && side.ask != null && side.ask > 0 ? r2(((side.ask - side.bid) / side.ask) * 100) : null;
+  return { ...side, perLot, breakeven, spreadPct, maxLossPerLot: idea.action === 'BUY' ? perLot : null, creditPerLot: idea.action === 'SELL' ? perLot : null };
+}

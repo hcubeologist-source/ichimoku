@@ -96,5 +96,9 @@ internal.post('/ingest', async (c) => {
   await c.env.DB.prepare('INSERT INTO blobs (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at = ?3')
     .bind(KEY, value, Date.now())
     .run();
+  // The shared live-quotes feed reads only this list (cheap), never the ~1 MB snapshot.
+  await c.env.DB.prepare('INSERT INTO blobs (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at = ?3')
+    .bind('keys', JSON.stringify(merged.rows.map((r) => r.key)), Date.now())
+    .run();
   return c.json({ ok: true, rows: merged.rows.length, dropped: body.rows.length - rows.length, complete: merged.complete });
 });

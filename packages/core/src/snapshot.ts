@@ -56,6 +56,8 @@ export interface SnapshotRow {
   fo?: FoInfo;
   /** Short-side expectation from past bearish signals (F&O bearish-leaning rows only): g = typical best fall %. */
   expS?: Expectation;
+  /** Close scores of the previous 5 sessions, oldest first (hist[0] = 5 sessions ago): how fast the trend is forming. */
+  hist?: number[];
 }
 
 export interface RankPart {
@@ -65,24 +67,30 @@ export interface RankPart {
 }
 
 /**
- * Group-aware relevance: among stocks with the same Ichimoku score, the ones that are confirmed, close to
- * Kijun (small risk), liquid, volume-backed, young and not extended rank higher. Sector strength and market
- * regime join in phase 5 (they need index data); until then they are absent, not zero-faked.
+ * Relevance 0-100: which stocks deserve attention first. Rewards trend strength, confirmation, a tight stop (close to
+ * Kijun), size and liquidity (large, heavily traded names rank above thin ones with the same score), volume, an early
+ * stage (fresh setups, a score that is rising fast) and penalises extended moves. Bearish rows score 0 (this is the
+ * long-side rank; F&O shorts have their own fit score).
  */
-export function relevance(r: Pick<SnapshotRow, 'score' | 'conf' | 'kijunPct' | 'liq' | 'rvol' | 'age' | 'band'>): { total: number; parts: RankPart[] } {
+export function relevance(r: Pick<SnapshotRow, 'score' | 'conf' | 'kijunPct' | 'liq' | 'rvol' | 'age' | 'band'> & { turnoverCr?: number; hist?: number[] }): { total: number; parts: RankPart[] } {
   if (r.score < 2) return { total: 0, parts: [{ label: 'Not bullish', points: 0, why: 'Score below 2: not a long candidate.' }] };
   const parts: RankPart[] = [];
   const add = (label: string, points: number, why: string) => parts.push({ label, points, why });
   add('Ichimoku score', Math.round((r.score / 7) * 30), `Score ${displayScore(r.score)} of 7${hasHalfPoint(r.score) ? ' (+½ for moderate volume)' : ''}.`);
-  add('Confirmation', r.conf === 1 ? 20 : 0, r.conf === 1 ? 'Conditions held on two consecutive closes.' : 'Not yet confirmed on two closes.');
+  add('Confirmation', r.conf === 1 ? 15 : 0, r.conf === 1 ? 'Conditions held on two consecutive closes.' : 'Not yet confirmed on two closes.');
   const k = r.kijunPct;
   add('Kijun risk', k < 0 ? 0 : k <= 2 ? 15 : k <= 4 ? 10 : k <= 6 ? 5 : 0, k < 0 ? 'Below Kijun.' : `${k.toFixed(1)}% above Kijun: ${k <= 2 ? 'tight stop possible' : k <= 6 ? 'moderate stop distance' : 'extended'}.`);
-  add('Liquidity', r.liq === 'GOOD' ? 10 : r.liq === 'OKAY' ? 5 : -30, r.liq === 'POOR' ? 'Poor liquidity blocks entry.' : `${r.liq.toLowerCase()} liquidity.`);
+  const t = r.turnoverCr;
+  if (r.liq === 'POOR') add('Size & liquidity', -30, 'Poor liquidity (under Rs 5 crore a day) blocks entry.');
+  else if (t == null) add('Size & liquidity', r.liq === 'GOOD' ? 8 : 4, `${r.liq.toLowerCase()} liquidity.`);
+  else add('Size & liquidity', t >= 500 ? 15 : t >= 100 ? 12 : t >= 20 ? 8 : 4, `Rs ${Math.round(t).toLocaleString('en-IN')} crore traded a day: ${t >= 500 ? 'a market leader' : t >= 100 ? 'heavily traded' : t >= 20 ? 'well traded' : 'thinly traded'}.`);
   add('Relative volume', r.rvol > 1.5 ? 10 : r.rvol > 1.2 ? 7 : r.rvol > 1 ? 3 : 0, `RVOL ${r.rvol.toFixed(2)}x.`);
   const fresh = r.age === 0 ? 0 : r.age <= 5 ? 10 : r.age <= 15 ? 6 : r.age <= 30 ? 2 : 0;
   add('Freshness', fresh, r.age ? `Setup is ${r.age} sessions old.` : 'No active setup.');
+  const d5 = r.hist?.length ? r.score - r.hist[0]! : null;
+  add('Momentum', d5 != null && d5 >= 3 ? 5 : 0, d5 == null ? 'Score history not stored yet.' : `Score ${d5 >= 0 ? '+' : ''}${d5} over 5 sessions${d5 >= 3 ? ': forming fast' : ''}.`);
   add('Extension', k > 6 ? -10 : 0, k > 6 ? 'More than 6% above Kijun: do not chase.' : 'Not extended.');
-  return { total: Math.max(0, parts.reduce((s, p) => s + p.points, 0)), parts };
+  return { total: Math.min(100, Math.max(0, parts.reduce((s, p) => s + p.points, 0))), parts };
 }
 
 const round = (x: number, d = 2) => (Number.isFinite(x) ? Math.round(x * 10 ** d) / 10 ** d : 0);
@@ -123,10 +131,11 @@ export function buildSnapshotRow(inst: Instrument, candles: readonly Candle[]): 
     pos52: round((Number.isFinite(pos) ? pos : 0) * 100, 0),
     rank: 0,
   };
+  const hist = a.states.slice(-6, -1).map((x) => x?.score ?? 0);
+  if (hist.length === 5) row.hist = hist;
   row.rank = relevance(row).total;
-  if (row.score >= 2) {
-    const lv = liveLevels(candles);
-    if (lv) row.lv = lv;
-  }
+  // Live levels for every row: a neutral or bearish stock can start a move today, and the early read needs them.
+  const lv = liveLevels(candles);
+  if (lv) row.lv = lv;
   return row;
 }

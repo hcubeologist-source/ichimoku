@@ -10,7 +10,7 @@
  * Limits: 50/s, 500/min, 2000/30min — enforced by the shared RequestQueue, not here.
  * The 1-year Analytics Token is read-only and works for all of the above without a static IP.
  */
-import { HttpError, Priority, RequestQueue, parseUpstoxNews, type Candle, type NewsItem, type PriorityLevel, type RawInstrument } from '@ichimoku/core';
+import { HttpError, Priority, RequestQueue, parseUpstoxNews, type Candle, type NewsItem, type PriorityLevel, type RawInstrument, type ChainRow, type ChainSide, type OptionChain } from '@ichimoku/core';
 
 export const BASE = 'https://api.upstox.com';
 export const INSTRUMENT_URLS = {
@@ -83,6 +83,34 @@ export function parseOhlc(data: unknown): OhlcQuote[] {
     });
   }
   return out;
+}
+
+type RawSide = { instrument_key?: string; market_data?: Record<string, unknown>; option_greeks?: Record<string, unknown> } | null | undefined;
+const side = (x: RawSide): ChainSide | null => {
+  if (!x?.instrument_key) return null;
+  const m = x.market_data ?? {};
+  const g = x.option_greeks ?? {};
+  return { key: x.instrument_key, ltp: num(m.ltp), bid: num(m.bid_price), ask: num(m.ask_price), oi: num(m.oi), volume: num(m.volume), iv: num(g.iv), delta: num(g.delta), theta: num(g.theta), pop: num(g.pop) };
+};
+
+/** Upstox /v2/option/chain: one entry per strike with call_options / put_options (market_data, option_greeks). */
+export function parseOptionChain(data: unknown, key: string, expiry: string, now: number): OptionChain {
+  const rows: ChainRow[] = [];
+  let spot: number | null = null;
+  let pcr: number | null = null;
+  for (const r of Array.isArray(data) ? (data as Record<string, unknown>[]) : []) {
+    const strike = num(r.strike_price);
+    if (strike === null) continue;
+    spot ??= num(r.underlying_spot_price);
+    rows.push({ strike, ce: side(r.call_options as RawSide), pe: side(r.put_options as RawSide) });
+  }
+  rows.sort((a, b) => a.strike - b.strike);
+  if (spot != null) {
+    const near = rows.filter((x) => Math.abs(x.strike / spot! - 1) <= 0.15);
+    const oi = (s: 'ce' | 'pe') => near.reduce((t, x) => t + (x[s]?.oi ?? 0), 0);
+    pcr = oi('ce') > 0 ? Math.round((oi('pe') / oi('ce')) * 100) / 100 : null;
+  }
+  return { key, expiry, spot, pcr, rows, asof: now };
 }
 
 export class UpstoxClient {
@@ -167,6 +195,12 @@ export class UpstoxClient {
     const m = parseUpstoxNews(d, now);
     for (const k of keys) if (!m.has(k)) m.set(k, []);
     return m;
+  }
+
+  /** Option chain for one underlying and expiry (YYYY-MM-DD): every strike with both sides' price, OI and greeks. */
+  async optionChain(key: string, expiry: string, c?: CallOptions): Promise<OptionChain> {
+    const d = await this.get<unknown>(`/v2/option/chain?instrument_key=${encodeURIComponent(key)}&expiry_date=${expiry}`, `chain ${key}`, { priority: Priority.SELECTED, ...c });
+    return parseOptionChain(d, key, expiry, Date.now());
   }
 
   corporateActions(isin: string, c?: CallOptions) {

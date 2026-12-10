@@ -1,24 +1,13 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { DEFAULT_ALERTS, type AlertPrefs, type WatchMeta } from '@ichimoku/core';
+import type { ScanFilters } from './scan';
 
 export { DEFAULT_ALERTS, type AlertPrefs, type WatchMeta };
 
-export interface Filters {
-  search: string;
-  bands: string[]; // empty = bullish bands only
-  exchange: 'ALL' | 'NSE' | 'BSE';
-  /** Tradable now: confirmed on two closes, score 6+, liquidity not poor, not more than 6% above Kijun. */
-  best: boolean;
-  watchlistOnly: boolean;
-  /** Setup alignment started within the last 5 sessions. */
-  fresh: boolean;
-  /** 0-2% above Kijun: tight stop possible. */
-  nearKijun: boolean;
-  sort: 'best' | 'score' | 'upside' | 'rr' | 'win' | 'since' | 'turnover';
-}
+export type Filters = ScanFilters;
 
-export const DEFAULT_FILTERS: Filters = { search: '', bands: [], exchange: 'ALL', best: true, watchlistOnly: false, fresh: false, nearKijun: false, sort: 'best' };
+export const DEFAULT_FILTERS: Filters = { search: '', trend: 'bull', stage: 'all', size: 'all', confirmed: false, fno: false, watchlistOnly: false, liquidOnly: true };
 
 export interface Settings {
   capital: number;
@@ -53,11 +42,20 @@ interface UI {
   resetFilters: () => void;
 }
 
-/** Saved filters from older versions may carry keys or sort values that no longer exist: keep only known ones. */
+const ENUMS: Partial<Record<keyof Filters, readonly string[]>> = {
+  trend: ['bull', 'bear', 'all'],
+  stage: ['all', 'STARTING', 'FRESH', 'PULLBACK', 'TRENDING', 'BUILDING', 'EXTENDED'],
+  size: ['all', 'LARGE', 'MID', 'SMALL'],
+};
+/** Saved filters from older versions may carry keys or values that no longer exist: keep only known ones. */
 function cleanFilters(f: Partial<Filters> | undefined): Filters {
   const out = { ...DEFAULT_FILTERS };
-  for (const k of Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]) if (f && f[k] !== undefined && typeof f[k] === typeof DEFAULT_FILTERS[k]) (out as Record<string, unknown>)[k] = f[k];
-  if (!['best', 'score', 'upside', 'rr', 'win', 'since', 'turnover'].includes(out.sort)) out.sort = 'best';
+  for (const k of Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]) {
+    const v = f?.[k];
+    if (v === undefined || typeof v !== typeof DEFAULT_FILTERS[k]) continue;
+    if (ENUMS[k] && !ENUMS[k]!.includes(v as string)) continue;
+    (out as Record<string, unknown>)[k] = v;
+  }
   return out;
 }
 
@@ -101,6 +99,9 @@ export const useUI = create<UI>()(
     }),
     {
       name: 'ichimoku-ui',
+      version: 2,
+      // v2 (Scanner v2): the old filter shape is dropped, everything else carries over.
+      migrate: (p) => ({ ...(p as object), filters: DEFAULT_FILTERS }) as UI,
       merge: (p, c) => {
         const x = (p ?? {}) as Partial<UI>;
         return {

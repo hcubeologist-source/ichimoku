@@ -5,7 +5,7 @@
  *
  * stdout carries only protocol messages; logs go to stderr.
  */
-import type { Candle, EventCheck, NewsItem, Quote } from '@ichimoku/core';
+import type { Candle, EventCheck, NewsItem, OptionChain, Quote } from '@ichimoku/core';
 import { handleBody } from './protocol';
 import type { DataSource, Snapshot } from './tools';
 
@@ -13,6 +13,7 @@ const BASE = (process.env.ICHIMOKU_URL ?? 'https://ichimoku.hcubist.com').replac
 const log = (s: string) => process.stderr.write(`[ichimoku-mcp] ${s}\n`);
 
 let snap: { at: number; data: Snapshot } | null = null;
+let all: { at: number; map: Map<string, Quote>; stale: boolean } | null = null;
 async function getJson<T>(path: string): Promise<T> {
   const r = await fetch(`${BASE}${path}`, { headers: { accept: 'application/json' } });
   if (!r.ok) throw new Error(`${path} returned HTTP ${r.status}`);
@@ -28,10 +29,25 @@ const ds: DataSource = {
     return data;
   },
   sourceName: `Upstox via ${BASE} public API (local MCP server)`,
+  // One shared all-quotes read (cached 8 s here, 10 s at the edge); a direct call only for keys outside the scan.
   async quotes(keys) {
     if (!keys.length) return [];
-    const r = await getJson<{ quotes?: Quote[]; stale?: boolean }>(`/api/market/quotes?keys=${encodeURIComponent(keys.join(','))}`);
-    return { quotes: r.quotes ?? [], stale: !!r.stale };
+    if (!all || Date.now() - all.at > 8_000) {
+      const a = await getJson<{ asof: number; keys: string[]; q: (number | null)[][]; stale?: boolean }>('/api/market/quotes/all');
+      const m = new Map<string, Quote>();
+      a.keys.forEach((key, i) => {
+        const [ltp, pc, o, h, l, v] = a.q[i]!;
+        m.set(key, { key, ltp: ltp!, prevClose: pc ?? null, change: pc ? ltp! - pc : null, changePct: pc ? ((ltp! - pc) / pc) * 100 : null, open: o ?? null, high: h ?? null, low: l ?? null, volume: v ?? null, ts: a.asof, receivedAt: a.asof });
+      });
+      all = { at: Date.now(), map: m, stale: !!a.stale };
+    }
+    const out = keys.map((k) => all!.map.get(k)).filter((q): q is Quote => !!q);
+    const missing = keys.filter((k) => !all!.map.has(k)).slice(0, 100);
+    if (missing.length) out.push(...((await getJson<{ quotes?: Quote[] }>(`/api/market/quotes?keys=${encodeURIComponent(missing.join(','))}`).catch(() => ({ quotes: [] }))).quotes ?? []));
+    return { quotes: out, stale: all.stale };
+  },
+  async optionChain(key, expiry) {
+    return getJson<OptionChain>(`/api/market/chain/${encodeURIComponent(key)}?expiry=${expiry}`);
   },
   async candles(key, days) {
     return (await getJson<{ candles?: Candle[] }>(`/api/market/candles/${encodeURIComponent(key)}?days=${days}`)).candles ?? [];

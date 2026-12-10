@@ -54,14 +54,19 @@ describe('price alerts', () => {
     const down = priceAlerts([toBoardRow(row('D'), quote('NSE_EQ|D', 94, 94.2), { at: 7, price: 100 })], [], { ...DEFAULT_ALERTS, momentumOn: false }, NOW);
     expect(down.map((x) => x.id)).toEqual(['since:NSE_EQ|D:7:-5']);
   });
-  it('flags bullish momentum only with volume behind it, and ignores old quotes', () => {
-    const avgVol = (10 * 1e7) / 100; // 1,000,000 shares a day
-    const loud = toBoardRow(row('M'), quote('NSE_EQ|M', 104, 100, { volume: avgVol * 1.5 }), undefined);
-    const quiet = toBoardRow(row('Q'), quote('NSE_EQ|Q', 104, 100, { volume: avgVol * 0.2 }), undefined);
-    const bear = toBoardRow(row('B', { band: 'STRONG_BEARISH' }), quote('NSE_EQ|B', 104, 100, { volume: avgVol * 3 }), undefined);
-    const old = toBoardRow(row('O'), quote('NSE_EQ|O', 110, 100, { volume: avgVol * 3, ts: NOW - 20 * 3_600_000 }), undefined);
-    const a = priceAlerts([], [loud, quiet, bear, old], DEFAULT_ALERTS, NOW);
+  it('flags momentum as it starts (cloud breakout on volume), not quiet moves, falls or old quotes', () => {
+    const avgVol = 1e6;
+    // Closed inside the cloud yesterday; today's live read clears the cloud top (102) with Tenkan over Kijun.
+    const base: Partial<SnapshotRow> = { score: 2, band: 'BUILDING_BULLISH', conf: 0, cloud: 'INSIDE', kijunPct: 0.5, age: 0, moveSince: 0,
+      lv: { ca: 100, cb: 102, h8: 103, l8: 98, h25: 103, l25: 96, h51: 103, l51: 90, v20: avgVol } };
+    const mk = (sym: string, ltp: number, volume: number, ts = NOW) => toBoardRow(row(sym, base), quote(`NSE_EQ|${sym}`, ltp, 100, { volume, high: Math.max(ltp, 100), low: Math.min(ltp, 100), ts }), undefined);
+    const loud = mk('M', 104, avgVol * 1.5);
+    const quiet = mk('Q', 104, avgVol * 0.2);
+    const spent = mk('S', 109, avgVol * 3); // already +9% today: too late
+    const old = mk('O', 104, avgVol * 3, NOW - 20 * 3_600_000);
+    const a = priceAlerts([], [loud, quiet, spent, old], DEFAULT_ALERTS, NOW);
     expect(a.map((x) => x.id)).toEqual(['mom:NSE_EQ|M:2026-12-09']);
+    expect(a[0]!.title).toMatch(/Momentum starting/);
   });
 });
 

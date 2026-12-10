@@ -33,9 +33,11 @@ It reads the deployed site's public API. Set `ICHIMOKU_URL` to use another deplo
 | Tool | What it returns |
 |---|---|
 | `market_overview` | Market status, regime with reasons, trend breadth, buy setups today and what blocks the rest, the historical record of all signals, accuracy of the upside numbers |
-| `find_setups` | Ranked setups. Views: `best`, `fresh`, `pullback`, `momentum` (live). Each row has the same fields and values as the Scanner row |
+| `find_setups` | Scans every stock with live prices. Views: `all`, `starting` (trends forming now), `best`, `fresh`, `pullback`, `large` (100 most traded), `momentum`. Filter by `direction`, `size`, `fno_only`; sort by any column with `sort_by` + `order`. Each row: score, stage, momentum_starting_now, score_change_5d, size, rvol, upside, risk, reward:risk, win chance, rank |
+| `momentum_scan` | The earliest signals: trends turning right now (live cloud breakout or score jump on 1.3x+ volume, day move still 0.5-6%). Outside market hours: the daily "starting" stage |
+| `explain_metrics` | How each number is calculated and how to use it (the same text as the info buttons in the web app) |
 | `analyze_stock` | Any symbol in full: quote, Ichimoku lines and cloud, score breakdown (live and close), the six metrics with inputs, a trade plan with every gate (`blocked` + failing gates when it does not pass), levels, events, signal history, news, optional candles |
-| `fno_setups` | F&O stocks split into long and short setups, with lot, expiry, per-lot ₹ risk and reward, and an ATM option idea |
+| `fno_setups` | F&O ideas for a chosen play: `buy_options` (ATM call/put, early trends first), `sell_options` (put below support / call above resistance, with cushion), `futures` (per-lot ₹ risk and reward). `direction` bullish/bearish, a 0-100 `fit` with its parts, and live premium (LTP, bid/ask, OI, IV, PoP, cost or credit per lot, breakeven) with `with_premium` |
 | `check_position` | A position you hold: P&L, distance to target and stop, historical odds of target before stop, suggested stops, realistic target, Ichimoku exit conditions, factual summary |
 | `compare_stocks` | Side by side for 1-10 symbols, same fields as `find_setups` |
 | `search_stocks` | Find a symbol by name |

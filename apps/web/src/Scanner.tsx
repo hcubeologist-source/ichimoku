@@ -1,98 +1,145 @@
 import { useMemo, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
-import { addSessions, displayScore, hasHalfPoint, priceView, relevance, setupMetrics, toBoardRow, type Quote, type SnapshotRow } from '@ichimoku/core';
+import { addSessions, displayScore, hasHalfPoint, SIZE_LABEL, STAGE_LABEL, type Stage } from '@ichimoku/core';
 import { ApiError } from './api';
-import { Change, ErrorBlock, FreshnessBadge, Star } from './components';
-import { useLiveQuotes, useMarket, useSnapshot } from './data';
-import { BAND_LABEL, ago, rupees } from './format';
-import { buildItems, type Item } from './scan';
+import { ErrorBlock, Star } from './components';
+import { useMarket, useQuoteMap, useSnapshot } from './data';
+import { ago, rupees } from './format';
+import { SCAN_SORTS, baseFilter, buildScan, sortScan, stageMatch, type ScanRow, type ScanSort, type StageFilter } from './scan';
 import { useUI } from './store';
+import { Chip, Info, MobileSort, Segmented, SortHead, useSort } from './table';
+import { cx } from './ui';
 
-const SORTS = { best: 'Best setups', rr: 'Reward : risk', upside: 'Upside', win: 'Win chance', score: 'Ichimoku score', since: 'Gain since signal', turnover: 'Most traded' } as const;
-const GRID = 'sm:grid-cols-[1.5fr_1fr_0.9fr_0.9fr_0.6fr_0.6fr_0.5fr]';
-const LIQ_STYLE = { GOOD: 'text-bull', OKAY: 'text-warn', POOR: 'text-bear' } as const;
-const LIQ_ICON = { GOOD: '●', OKAY: '◐', POOR: '○' } as const;
-const sp = (n: number) => `${n >= 0 ? '+' : ''}${n.toFixed(1)}%`;
+const GRID = 'grid-cols-[1.7fr_1fr_0.8fr_1.15fr_0.65fr_0.6fr_0.85fr_0.6fr_0.6fr_0.55fr_0.5fr]';
+const SORT_KEYS = Object.keys(SCAN_SORTS) as ScanSort[];
+const sp = (n: number | null | undefined, d = 1) => (n == null || !Number.isFinite(n) ? '—' : `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n).toFixed(d)}%`);
+const tone = (n: number | null | undefined) => (n == null || Math.abs(n) < 0.05 ? 'text-muted' : n > 0 ? 'text-bull' : 'text-bear');
+const LIQ = { GOOD: ['●', 'text-bull'], OKAY: ['◐', 'text-warn'], POOR: ['○', 'text-bear'] } as const;
+const STAGE_TONE: Record<Stage, string> = {
+  STARTING: 'border-accent/50 bg-accent/10 text-accent', FRESH: 'border-bull/40 bg-bull/10 text-bull', PULLBACK: 'border-bull/30 text-bull',
+  TRENDING: 'border-line text-fg', BUILDING: 'border-line text-muted', EXTENDED: 'border-warn/40 bg-warn/10 text-warn', NONE: 'border-line text-muted',
+};
+const STAGES: StageFilter[] = ['all', 'STARTING', 'FRESH', 'PULLBACK', 'TRENDING', 'BUILDING', 'EXTENDED'];
 
-/**
- * One Scanner row. Price, day change, live score and the risk / reward / win figures come from the same core
- * functions the MCP tools use (toBoardRow -> priceView, rvolOf, liveScore; setupMetrics -> stopOf), at the live
- * price when there is one. The list itself is sorted on last-close metrics (every row has those).
- */
-function RowView({ r, q, planStop, onWhy }: { r: SnapshotRow; q?: Quote; planStop?: number; onWhy: (r: SnapshotRow) => void }) {
-  const b = toBoardRow(r, q, undefined);
-  const pv = priceView(r, q);
-  const price = b.ltp;
-  const m = setupMetrics(r, { price, stopPct: planStop });
-  const since = b.sinceSignal;
-  const liveScore = b.now ? displayScore(b.now.score) : null;
-  const closeScore = displayScore(r.score);
+export function StageBadge({ x }: { x: Pick<ScanRow, 'stage' | 'stageLive' | 'stageWhy' | 'dir'> }) {
   return (
-    <div className="flex h-full items-center gap-1 border-b border-line pr-2">
-      <Star row={r} price={q?.ltp} className="!size-11" />
-      <Link to="/stock/$key" params={{ key: r.key }} className={`grid min-w-0 flex-1 grid-cols-2 items-center gap-x-3 gap-y-0.5 ${GRID}`}>
-        <span className="min-w-0" title={`${r.name} · liquidity ${r.liq.toLowerCase()}, ₹${r.turnoverCr} Cr/day`}>
-          <span className="flex items-center gap-1 truncate font-semibold">{r.sym}<span className={`text-[10px] ${LIQ_STYLE[r.liq]}`} aria-label={`${r.liq.toLowerCase()} liquidity`}>{LIQ_ICON[r.liq]}</span></span>
-          <span className="block truncate text-xs text-muted">
-            {since != null ? <>signal {r.age}d ago · <span className={since >= 0 ? 'text-bull' : 'text-bear'}>{sp(since)}</span></> : r.name}
+    <span title={x.stageWhy} className={cx('inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold', STAGE_TONE[x.stage])}>
+      {x.stageLive && <span aria-label="live">⚡</span>}
+      {STAGE_LABEL[x.stage]}
+      {x.dir === -1 && x.stage !== 'NONE' && <span className="text-bear">↓</span>}
+    </span>
+  );
+}
+
+function ScoreCell({ x }: { x: ScanRow }) {
+  const s = displayScore(x.score);
+  const c = displayScore(x.closeScore);
+  const moved = x.live && s !== c;
+  return (
+    <span title={`Ichimoku score in whole points${hasHalfPoint(x.score) ? ' (+½ for moderate volume, not shown)' : ''}. ${x.live ? `Live (provisional until the close): ${s}. Last close: ${c}.` : `At the last close: ${c}.`}${x.r.conf === x.dir && x.dir ? ' Confirmed on two closes.' : ''}`}>
+      <span className={cx('num font-semibold', s >= 6 ? 'text-bull' : s <= -6 ? 'text-bear' : '')}>{s}</span>
+      <span className="text-muted">/7</span>
+      {x.r.conf !== 0 && x.r.conf === x.dir && <span className="ml-1 text-[11px] text-muted" aria-label="confirmed">✔</span>}
+      <span className="block text-[11px] text-muted">{moved ? <span className={s > c ? 'text-bull' : 'text-bear'}>{s > c ? '▲' : '▼'} from {c}</span> : x.live ? 'live' : 'close'}</span>
+    </span>
+  );
+}
+
+function Upside({ x }: { x: ScanRow }) {
+  const m = x.m;
+  if (m.upside == null) return <span className="text-muted" title={x.dir < 0 ? 'Short-side history is computed for F&O stocks only' : 'Shown for bullish-leaning stocks after the daily run'}>—</span>;
+  const by = m.days != null && x.r.date ? new Date(addSessions(x.r.date, m.days) + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : null;
+  return (
+    <span title={`Typical best ${x.dir < 0 ? 'fall' : 'gain'} after ${m.n} past signals on this stock (blended with all stocks), usually within ${m.days} sessions. An average, not a promise.`}>
+      <span className={cx('num block font-semibold', x.dir < 0 ? 'text-bear' : 'text-bull')}>{x.dir < 0 ? '−' : '+'}{m.upside.toFixed(1)}%</span>
+      {by && <span className="block text-[11px] text-muted">by {by}</span>}
+    </span>
+  );
+}
+
+function RowView({ x, onWhy }: { x: ScanRow; onWhy: (x: ScanRow) => void }) {
+  const r = x.r;
+  const [liq, liqTone] = LIQ[r.liq];
+  const m = x.m;
+  return (
+    <div className="flex h-full items-center gap-1 border-b border-line pr-1">
+      <Star row={r} price={x.q?.ltp} className="!size-10 shrink-0" />
+      {/* Desktop: one grid row per stock. */}
+      <Link to="/stock/$key" params={{ key: r.key }} className={cx('hidden min-w-0 flex-1 items-center gap-x-2 text-sm sm:grid', GRID)}>
+        <span className="min-w-0" title={`${r.name} · ₹${r.turnoverCr.toLocaleString('en-IN')} Cr traded a day · ${r.liq.toLowerCase()} liquidity`}>
+          <span className="flex items-center gap-1 truncate font-semibold">
+            {r.sym}
+            <span className={cx('text-[10px]', liqTone)} aria-label={`${r.liq.toLowerCase()} liquidity`}>{liq}</span>
+            {r.fo && <span className="rounded bg-surface2 px-1 text-[9px] font-semibold text-muted">F&amp;O</span>}
           </span>
+          <span className="block truncate text-[11px] text-muted">{SIZE_LABEL[x.size]}{x.fund ? ' · fund' : ''} · {r.name}</span>
         </span>
-        <span className="text-right sm:text-left">
-          <span className="block">{rupees(price)}</span>
-          <Change quote={q && pv.todayPct != null ? { change: pv.changeAbs, changePct: pv.todayPct } : undefined} row={r} className="block text-xs" />
+        <span>
+          <span className="num block">{rupees(x.b.ltp)}</span>
+          <span className={cx('num block text-[11px]', tone(x.today))}>{sp(x.today, 2)}</span>
         </span>
-        <span className="text-sm" title={`Ichimoku score in whole points (moderate volume adds a half point, not shown). Last close: ${closeScore}${hasHalfPoint(r.score) ? ' (+½)' : ''}.${b.now ? ` Live (provisional): ${liveScore}${hasHalfPoint(b.now.score) ? ' (+½)' : ''}.` : ''}`}>
-          <span className="font-semibold">{liveScore ?? closeScore}</span>
-          <span className="text-muted">/7</span>
-          <span className="ml-1 text-xs">{r.conf === 1 ? '✔' : r.conf === -1 ? '✖' : '…'}</span>
-          <span className="block text-[11px] text-muted">{liveScore != null ? <>live · close {closeScore}</> : r.conf === 1 ? 'confirmed' : r.conf === -1 ? 'bearish' : 'not confirmed'}</span>
+        <ScoreCell x={x} />
+        <span className="min-w-0">
+          <StageBadge x={x} />
+          <span className="block truncate text-[11px] text-muted">{r.age > 0 ? <>{r.age}d · <span className={tone(x.b.sinceSignal)}>{sp(x.b.sinceSignal)}</span></> : x.start ? x.start.reasons[0] : '—'}</span>
         </span>
-        <Expected r={r} className="text-sm" />
-        <span className="text-sm">{m.risk != null ? <span className="text-bear">−{m.risk.toFixed(1)}%</span> : <span className="text-muted">—</span>}</span>
-        <span className={`text-sm ${m.rr == null ? 'text-muted' : m.rr >= 2 ? 'font-semibold text-bull' : m.rr >= 1.2 ? '' : 'text-muted'}`}>{m.rr != null ? `${m.rr.toFixed(1)}×` : '—'}</span>
-        <span className={`text-sm ${m.win == null ? 'text-muted' : m.win >= 0.4 ? 'font-semibold text-bull' : m.win >= 0.3 ? '' : 'text-muted'}`}>{m.win != null ? `${Math.round(m.win * 100)}%` : '—'}</span>
+        <span className={cx('num', x.d5 == null ? 'text-muted' : x.dir * x.d5 >= 3 ? 'font-semibold text-accent' : tone(x.d5))} title="Score points gained or lost over the last 5 sessions">
+          {x.d5 == null ? '—' : `${x.d5 > 0 ? '+' : ''}${x.d5}`}
+        </span>
+        <span className={cx('num', x.rvol == null ? 'text-muted' : x.rvol >= 1.5 ? 'font-semibold text-accent' : x.rvol < 0.8 ? 'text-muted' : '')} title={x.rvolLive ? 'Today so far, projected to a full day, vs the 20-day average' : 'Last session vs the 20-day average'}>
+          {x.rvol == null ? '—' : `${x.rvol.toFixed(1)}×`}
+        </span>
+        <Upside x={x} />
+        <span className={cx('num', m.risk == null && 'text-muted')}>{m.risk != null ? <span className="text-bear">{m.risk.toFixed(1)}%</span> : '—'}</span>
+        <span className={cx('num', m.rr == null ? 'text-muted' : m.rr >= 2 ? 'font-semibold text-bull' : m.rr >= 1.2 ? '' : 'text-muted')}>{m.rr != null ? `${m.rr.toFixed(1)}×` : '—'}</span>
+        <span className={cx('num', m.win == null ? 'text-muted' : m.win >= 0.4 ? 'font-semibold text-bull' : m.win >= 0.3 ? '' : 'text-muted')} title={m.n ? `${m.n} past signals on this stock (blended with all stocks)` : undefined}>{m.win != null ? `${Math.round(m.win * 100)}%` : '—'}</span>
+        <span />
       </Link>
-      <button onClick={() => onWhy(r)} aria-label={`Why ${r.sym} ranks ${r.rank}`} className="min-h-11 min-w-11 rounded-xl border border-line px-2 text-xs">
-        #{r.rank}
+      {/* Mobile: a two-line card. */}
+      <Link to="/stock/$key" params={{ key: r.key }} className="min-w-0 flex-1 py-1 sm:hidden">
+        <span className="flex items-center gap-1.5">
+          <span className="truncate font-semibold">{r.sym}</span>
+          <span className={cx('text-[10px]', liqTone)}>{liq}</span>
+          <StageBadge x={x} />
+          <span className="ml-auto num text-sm">{rupees(x.b.ltp)}</span>
+        </span>
+        <span className="mt-0.5 flex items-center gap-2 text-xs text-muted">
+          <span>{SIZE_LABEL[x.size]}</span>
+          <span>Score <b className="num text-fg">{displayScore(x.score)}</b></span>
+          {x.d5 != null && <span>5d {x.d5 > 0 ? '+' : ''}{x.d5}</span>}
+          {x.rvol != null && <span>Vol {x.rvol.toFixed(1)}×</span>}
+          <span className={cx('ml-auto num', tone(x.today))}>{sp(x.today, 2)}</span>
+        </span>
+        <span className="mt-0.5 flex gap-2 text-xs text-muted">
+          <span>Up <b className={cx('num', x.dir < 0 ? 'text-bear' : 'text-bull')}>{m.upside != null ? `${x.dir < 0 ? '−' : '+'}${m.upside.toFixed(1)}%` : '—'}</b></span>
+          <span>Risk <b className="num text-fg">{m.risk != null ? `${m.risk.toFixed(1)}%` : '—'}</b></span>
+          <span>R:R <b className="num text-fg">{m.rr != null ? `${m.rr.toFixed(1)}×` : '—'}</b></span>
+          <span>Win <b className="num text-fg">{m.win != null ? `${Math.round(m.win * 100)}%` : '—'}</b></span>
+        </span>
+      </Link>
+      <button onClick={() => onWhy(x)} aria-label={`Why ${r.sym} has rank ${x.rank}`} title="Rank: click for its parts" className="num min-h-10 min-w-10 shrink-0 rounded-lg border border-line px-1.5 text-xs">
+        {x.dir === -1 ? '—' : x.rank}
       </button>
     </div>
   );
 }
 
-/**
- * Expected best gain for a fresh entry today and the date it typically came by, from this stock's past signals
- * (shrunk towards all stocks). The date counts trading sessions from the next session; holidays are not skipped.
- */
-export function Expected({ r, className = '' }: { r: SnapshotRow; className?: string }) {
-  const e = r.exp;
-  if (!e || !r.date) return <span className={`${className} text-muted`} title="Shown for bullish-leaning stocks after the next daily run">—</span>;
-  const by = addSessions(r.date, Math.max(1, Math.round(e.d)));
-  const label = new Date(by + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+function WhySheet({ x, onClose }: { x: ScanRow; onClose: () => void }) {
   return (
-    <span className={className} title={`After ${e.n} past signals on this stock (blended with all stocks): best gain averaged ${e.g >= 0 ? '+' : ''}${e.g}% and typically came by session ${Math.round(e.d)}. Reached +5% before the stop ${(e.p * 100).toFixed(0)}% of the time. An average of best highs, not a promise.`}>
-      <span className="num block font-semibold text-bull">{e.g >= 0 ? '+' : ''}{e.g.toFixed(1)}%</span>
-      <span className="block text-[11px] text-muted">by {label}</span>
-    </span>
-  );
-}
-
-function WhySheet({ r, onClose }: { r: SnapshotRow; onClose: () => void }) {
-  const { total, parts } = relevance(r);
-  return (
-    <div role="dialog" aria-modal="true" aria-label={`Ranking of ${r.sym}`} className="fixed inset-0 z-30 flex items-end bg-surface2/70 sm:items-center sm:justify-center" onClick={onClose}>
+    <div role="dialog" aria-modal="true" aria-label={`Rank of ${x.r.sym}`} className="fixed inset-0 z-30 flex items-end bg-surface2/70 sm:items-center sm:justify-center" onClick={onClose}>
       <div className="w-full max-w-md rounded-t-xl border border-line bg-surface p-4 sm:rounded-xl" onClick={(e) => e.stopPropagation()}>
-        <h3 className="font-semibold">{r.sym}: relevance {total}/100</h3>
-        <p className="mb-2 text-xs text-muted">Why it ranks above others with the same Ichimoku score.</p>
+        <h3 className="font-semibold">{x.r.sym}: rank {x.rank}/100</h3>
+        <p className="mb-2 text-xs text-muted">{x.stageWhy}</p>
         <ul className="space-y-1 text-sm">
-          {parts.map((p) => (
+          {x.rankParts.map((p) => (
             <li key={p.label} className="flex justify-between gap-3">
               <span>{p.label}: <span className="text-muted">{p.why}</span></span>
               <span className={p.points < 0 ? 'text-bear' : p.points > 0 ? 'text-bull' : 'text-muted'}>{p.points > 0 ? '+' : ''}{p.points}</span>
             </li>
           ))}
         </ul>
-        <p className="mt-2 text-xs text-muted">Market regime, evidence and news are applied in the Trade Plan gates, not here. Sector strength is not used: Upstox's instrument data has no sector field.</p>
+        <p className="mt-2 text-xs text-muted">Computed from the live score and volume during the session. Market regime, news and events are applied in the trade plan, not here.</p>
         <button onClick={onClose} className="mt-3 min-h-11 w-full rounded-xl border border-line">Close</button>
       </div>
     </div>
@@ -102,23 +149,24 @@ function WhySheet({ r, onClose }: { r: SnapshotRow; onClose: () => void }) {
 export function Scanner() {
   const snap = useSnapshot();
   const market = useMarket();
-  const { filters, setFilters, resetFilters, watchlist } = useUI();
-  const [why, setWhy] = useState<SnapshotRow | null>(null);
+  const quotes = useQuoteMap(market.tokenValid && !!snap.data);
+  const { filters: f, setFilters, resetFilters, watchlist } = useUI();
+  const { sort, toggle, set } = useSort<ScanSort>('scanner', { key: 'rank', dir: 'desc' }, SORT_KEYS);
+  const [why, setWhy] = useState<ScanRow | null>(null);
   const planStops = useMemo(() => new Map((snap.data?.plans ?? []).map((p) => [p.key, p.stopPct])), [snap.data]);
-  const items = useMemo<Item[]>(() => (snap.data ? buildItems(snap.data.rows, filters, watchlist, planStops) : []), [snap.data, filters, watchlist, planStops]);
+  const all = useMemo(() => (snap.data ? buildScan(snap.data.rows, quotes.map, planStops) : []), [snap.data, quotes.map, planStops]);
+  const watch = useMemo(() => new Set(watchlist), [watchlist]);
+  const base = useMemo(() => all.filter((x) => baseFilter(x, f, watch)), [all, f, watch]);
+  const counts = useMemo(() => {
+    const c: Record<string, number> = { all: base.length };
+    for (const x of base) c[x.stage] = (c[x.stage] ?? 0) + 1;
+    return c;
+  }, [base]);
+  const rows = useMemo(() => sortScan(f.search.trim() || f.watchlistOnly ? base : base.filter((x) => stageMatch(x, f.stage)), sort.key, sort.dir, f.trend), [base, f.stage, f.search, f.watchlistOnly, sort, f.trend]);
 
   const parentRef = useRef<HTMLDivElement>(null);
   const wide = typeof window !== 'undefined' && window.matchMedia('(min-width: 640px)').matches;
-  const v = useWindowVirtualizer({
-    count: items.length,
-    estimateSize: (i) => (items[i]?.type === 'header' ? 40 : wide ? 56 : 72),
-    overscan: 8,
-    scrollMargin: parentRef.current?.offsetTop ?? 0,
-  });
-  const visible = v.getVirtualItems();
-  const visibleKeys = visible.map((vi) => items[vi.index]).filter((i): i is Extract<Item, { type: 'row' }> => i?.type === 'row').map((i) => i.row.key);
-  const live = useLiveQuotes(visibleKeys, market.tokenValid && !!snap.data);
-  const qmap = useMemo(() => new Map((live.data?.quotes ?? []).map((q) => [q.key, q])), [live.data]);
+  const v = useWindowVirtualizer({ count: rows.length, estimateSize: () => (wide ? 56 : 84), overscan: 10, scrollMargin: parentRef.current?.offsetTop ?? 0 });
 
   if (snap.isLoading) return <SkeletonList />;
   if (snap.isError) {
@@ -127,88 +175,72 @@ export function Scanner() {
     return <ErrorBlock code={code} onRetry={() => snap.refetch()} />;
   }
   const d = snap.data!;
-  const age = Date.now() - d.asof;
+  const stale = Date.now() - d.asof > 36 * 3600_000;
+  const searching = !!f.search.trim() || f.watchlistOnly;
+  const H = <K extends ScanSort>(k: K, label: string, info?: Parameters<typeof SortHead>[0]['info'], align?: 'right') => <SortHead k={k} sort={sort} onSort={toggle} info={info} align={align}>{label}</SortHead>;
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+      <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h1 className="text-2xl font-semibold tracking-tight">Scanner</h1>
-        <span className="text-muted">{d.rows.length} stocks · snapshot {ago(d.asof)}</span>
-        <FreshnessBadge quote={live.data?.quotes.length ? { ts: Math.max(...live.data.quotes.map((q) => q.ts)) } : undefined} marketOpen={market.open} tokenValid={market.tokenValid} />
-        {age > 36 * 3600_000 && <span className="rounded-xl border border-warn px-2 py-0.5 text-xs text-warn">⚠ snapshot is {ago(d.asof)}: pipeline may have failed</span>}
+        <span className="text-sm text-muted">
+          {d.rows.length.toLocaleString('en-IN')} stocks · daily data {ago(d.asof)} ·{' '}
+          {quotes.asof ? <>prices {market.open ? <span className="text-bull">live</span> : 'last close'} {ago(quotes.asof)}{quotes.stale ? ' (provider busy: last good prices)' : ''}</> : quotes.error ? <span className="text-warn">live prices unavailable: last close shown</span> : 'loading prices…'}
+        </span>
+        {stale && <span className="rounded-xl border border-warn px-2 py-0.5 text-xs text-warn">⚠ daily data is {ago(d.asof)}: the pipeline may have failed</span>}
       </div>
-      {d.evidence?.accuracy && (
-        <details className="mb-3 text-xs text-muted">
-          <summary className="cursor-pointer">How to read: <b className="text-fg">Upside</b> = typical best gain after this stock's past signals · <b className="text-fg">Risk</b> = distance to the stop · <b className="text-fg">Reward</b> = upside ÷ risk · <b className="text-fg">Win</b> = how often it reached +5% before the stop. <span className="underline">How accurate?</span></summary>
-          <p className="mt-1" title="Each stock's older 70% of signals built the expectation; its newer 30% graded it. Nothing graded was used to make the number.">
-            Tested on {d.evidence.accuracy.n.toLocaleString('en-IN')} later signals it had not seen: the upside was reached {Math.round(d.evidence.accuracy.reachedGain * 100)}% of the time
-            ({Math.round(d.evidence.accuracy.reachedByDate * 100)}% by the date), typical miss ±{d.evidence.accuracy.medianErrorPts} pts. The highest-upside third really did run further
-            ({d.evidence.accuracy.topThirdGain}% vs {d.evidence.accuracy.bottomThirdGain}%), so the ranking carries information, but single numbers are rough. History, not a promise.
-          </p>
-        </details>
-      )}
-      {!d.complete && (
-        <div role="status" className="mb-3 rounded-xl border border-warn/60 p-2 text-sm">
-          ◐ Partial snapshot: {d.progress.done}/{d.progress.total} stocks processed (most liquid first). More appear automatically.
-        </div>
-      )}
+
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <Segmented label="Trend" value={f.trend} onChange={(trend) => setFilters({ trend })} options={[{ k: 'bull', label: 'Bullish', tone: 'bull' }, { k: 'bear', label: 'Bearish', tone: 'bear' }, { k: 'all', label: 'All' }]} />
+        <Segmented label="Size" value={f.size} onChange={(size) => setFilters({ size })} options={[{ k: 'all', label: 'All sizes' }, { k: 'LARGE', label: 'Large' }, { k: 'MID', label: 'Mid' }, { k: 'SMALL', label: 'Small' }]} />
+        <Info id="stock" />
+        <input aria-label="Search symbol or name" placeholder="Search any stock…" value={f.search} onChange={(e) => setFilters({ search: e.target.value })} className="min-h-10 min-w-40 flex-1 rounded-xl border border-line bg-transparent px-3 text-sm sm:max-w-xs" />
+      </div>
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        {STAGES.map((s) => (
+          <Chip key={s} on={f.stage === s} onClick={() => setFilters({ stage: s })} count={counts[s] ?? 0} title={s === 'STARTING' ? 'Trend forming now: first close with every condition, score up 3+ in 5 sessions, or live momentum today (⚡)' : undefined}>
+            {s === 'all' ? 'All stages' : s === 'STARTING' ? '⚡ Starting' : STAGE_LABEL[s as Stage]}
+          </Chip>
+        ))}
+        <Info id="stage" />
+      </div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <input aria-label="Search symbol or name" placeholder="Search…" value={filters.search} onChange={(e) => setFilters({ search: e.target.value })} className="min-h-11 flex-1 rounded-xl border border-line bg-transparent px-3 sm:flex-none" />
-        <select aria-label="Sort" value={filters.sort} onChange={(e) => setFilters({ sort: e.target.value as keyof typeof SORTS })} className="min-h-11 rounded-xl border border-line bg-surface2 px-2">
-          {Object.entries(SORTS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-        </select>
-        <select aria-label="Exchange" value={filters.exchange} onChange={(e) => setFilters({ exchange: e.target.value as 'ALL' | 'NSE' | 'BSE' })} className="min-h-11 rounded-xl border border-line bg-surface2 px-2">
-          <option value="ALL">NSE + BSE</option><option value="NSE">NSE</option><option value="BSE">BSE</option>
-        </select>
-        <Toggle on={filters.best} onClick={() => setFilters({ best: !filters.best })} title="Confirmed on two closes, score 6+, liquidity not poor, not more than 6% above Kijun">Best setups</Toggle>
-        <Toggle on={filters.fresh} onClick={() => setFilters({ fresh: !filters.fresh })} title="Setup started in the last 5 sessions">Fresh ≤5d</Toggle>
-        <Toggle on={filters.nearKijun} onClick={() => setFilters({ nearKijun: !filters.nearKijun })} title="0-2% above Kijun: the stop can be tight">Pullback</Toggle>
-        <Toggle on={filters.watchlistOnly} onClick={() => setFilters({ watchlistOnly: !filters.watchlistOnly })}>★ Watchlist</Toggle>
-        <button onClick={resetFilters} className="min-h-11 px-2 text-sm text-muted underline">Reset</button>
+        <Chip on={f.confirmed} onClick={() => setFilters({ confirmed: !f.confirmed })} title="Trend conditions held on the last two closes">✔ Confirmed</Chip>
+        <Chip on={f.fno} onClick={() => setFilters({ fno: !f.fno })} title="Stocks with futures and options">F&amp;O</Chip>
+        <Chip on={f.watchlistOnly} onClick={() => setFilters({ watchlistOnly: !f.watchlistOnly })}>★ Watchlist</Chip>
+        <Chip on={f.liquidOnly} onClick={() => setFilters({ liquidOnly: !f.liquidOnly })} title="Hide poor liquidity (under ₹5 Cr a day) and ETFs/funds">Liquid stocks only</Chip>
+        <button onClick={() => { resetFilters(); set({ key: 'rank', dir: 'desc' }); }} className="min-h-10 px-2 text-sm text-muted underline">Reset</button>
+        <span className="ml-auto text-sm text-muted">{rows.length.toLocaleString('en-IN')} shown</span>
+        <MobileSort sort={sort} set={set} options={SCAN_SORTS} />
       </div>
-      {live.isError && <p className="mb-2 text-xs text-warn">⚠ Live prices unavailable ({live.error instanceof ApiError ? live.error.code : 'error'}): showing the last close, not live.</p>}
-      {items.length === 0 ? (
-        <p className="rounded-xl border border-line p-4 text-muted">No stocks match these filters.{filters.best && ' "Best setups" keeps only confirmed, liquid, not-extended stocks scoring 6+: turn it off to see every bullish stock.'}</p>
+      {searching && <p className="mb-2 text-xs text-muted">{f.search.trim() ? 'Search covers every stock, whatever the filters.' : 'Watchlist shows every starred stock, whatever the filters.'}</p>}
+
+      {rows.length === 0 ? (
+        <p className="rounded-xl border border-line p-4 text-sm text-muted">No stocks match. {f.stage !== 'all' ? 'Try "All stages"' : 'Try another size or trend'}{f.liquidOnly ? ', or turn off "Liquid stocks only"' : ''}.</p>
       ) : (
         <>
-        <div className="label sticky top-0 z-10 hidden items-center gap-1 border-b border-line bg-bg/95 py-2 pr-2 backdrop-blur sm:flex">
-          <span className="w-11 shrink-0" />
-          <span className="grid flex-1 grid-cols-[1.5fr_1fr_0.9fr_0.9fr_0.6fr_0.6fr_0.5fr] gap-x-3">
-            <span>Stock</span><span>Price · today</span><span title="Ichimoku score out of 7 at the last close: trend quality">Score</span>
-            <span title="How far this stock typically ran after its own past signals (blended with all stocks), and the date it typically came by">Upside · by</span>
-            <span title="Distance to the stop at the last close: just under Kijun or 1.75 ATR, whichever is tighter, never less than one normal day's range (ATR)">Risk</span>
-            <span title="Upside divided by risk. 2× = typical gain is twice the loss at the stop.">Reward</span>
-            <span title="Share of this stock's past signals that reached +5% before the stop">Win</span>
-          </span>
-          <span className="min-w-11 text-center">Rank</span>
-        </div>
-        <div ref={parentRef} style={{ height: v.getTotalSize(), position: 'relative' }}>
-          {visible.map((vi) => {
-            const it = items[vi.index]!;
-            return (
+          <div role="row" className="label sticky top-0 z-10 hidden items-center gap-1 border-b border-line bg-bg/95 py-2 pr-1 backdrop-blur sm:flex lg:top-0">
+            <span className="w-10 shrink-0" />
+            <span className={cx('grid flex-1 items-center gap-x-2', GRID)}>
+              {H('stock', 'Stock', 'stock')}{H('today', 'Price · today', 'price')}{H('score', 'Score', 'score')}{H('stage', 'Stage', 'stage')}
+              {H('mom', '5d', 'momentum')}{H('vol', 'Vol', 'volume')}{H('upside', f.trend === 'bear' ? 'Fall' : 'Upside', 'upside')}{H('risk', 'Risk', 'risk')}
+              {H('rr', 'R:R', 'rr')}{H('win', 'Win', 'win')}<span />
+            </span>
+            <span className="min-w-10 shrink-0">{H('rank', 'Rank', 'rank', 'right')}</span>
+          </div>
+          <div ref={parentRef} style={{ height: v.getTotalSize(), position: 'relative' }}>
+            {v.getVirtualItems().map((vi) => (
               <div key={vi.key} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: vi.size, transform: `translateY(${vi.start - v.options.scrollMargin}px)` }}>
-                {it.type === 'header' ? (
-                  <h3 className="flex h-full items-end border-b border-line pb-1 text-sm font-semibold uppercase tracking-wide text-fg">
-                    {BAND_LABEL[it.band]} <span className="ml-2 text-muted">{it.count}</span>
-                  </h3>
-                ) : (
-                  <RowView r={it.row} q={qmap.get(it.row.key)} planStop={planStops.get(it.row.key)} onWhy={setWhy} />
-                )}
+                <RowView x={rows[vi.index]!} onWhy={setWhy} />
               </div>
-            );
-          })}
-        </div>
+            ))}
+          </div>
         </>
       )}
-      {why && <WhySheet r={why} onClose={() => setWhy(null)} />}
+      <p className="mt-3 text-xs text-muted">Decision support from historical Ichimoku signals, not investment advice. Live scores are provisional until the 15:30 close.</p>
+      {why && <WhySheet x={why} onClose={() => setWhy(null)} />}
     </div>
   );
 }
-
-const Toggle = ({ on, onClick, children, title }: { on: boolean; onClick: () => void; children: React.ReactNode; title?: string }) => (
-  <button aria-pressed={on} onClick={onClick} title={title} className={`min-h-11 rounded-xl border px-3 text-sm ${on ? 'border-fg bg-fg text-bg' : 'border-line'}`}>
-    {on ? '✓ ' : ''}{children}
-  </button>
-);
 
 function SkeletonList() {
   return (
@@ -225,7 +257,7 @@ function EmptyNoSnapshot({ reason, onRetry }: { reason?: string; onRetry: () => 
       <p className="text-sm text-muted">
         {reason === 'database_not_bound'
           ? 'The database is not connected to this deployment. Create the free D1 database and bind it (see docs/DEPLOYMENT.md).'
-          : 'The daily pipeline has not published a snapshot. Run the "Daily snapshot" GitHub Action once (it needs the Upstox Analytics Token). The most liquid stocks appear first, within minutes.'}
+          : 'The daily pipeline has not published a snapshot. Run the "Daily snapshot" GitHub Action once (it needs the Upstox Analytics Token).'}
       </p>
       <button onClick={onRetry} className="min-h-11 rounded-xl border border-line px-4">Check again</button>
     </div>

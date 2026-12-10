@@ -5,9 +5,11 @@
  * Nothing is invented: an unavailable value is null with a reason.
  */
 import {
-  addSessions, analyse, assessNews, bestSetupOrder, buildPlan, closeScoreBreakdown, dailyBasics, displayScore, dropPartial, edgeOf,
+  addSessions, analyse, assessNews, buildPlan, closeScoreBreakdown, dailyBasics, displayScore, dropPartial, edgeOf,
   hasHalfPoint, ichimokuDetail, isoIst, istDate, levelsOf, marketStatusOf, priceView, relevance, rvolOf, scoreBreakdown, setupMetrics,
   foSetup, setupStrength, signalHistory, stockTrades, stopOf, suggestedStops, targetBeforeStop, toBoardRow,
+  foIdea, GLOSSARY, isFund, liveStage, momentumStart, premiumOf, scoreChange, sizeTiers, STAGE_LABEL, STAGE_ORDER,
+  type FoIdea, type FoPlay, type OptionChain,
   type Candle, type EventCheck, type Evidence, type ExpectationAccuracy, type MarketStatus, type NewsCheck, type NewsItem, type Quote,
   type RegimeResult, type SnapshotRow, type TradePlan, type Trade,
 } from '@ichimoku/core';
@@ -32,7 +34,7 @@ export interface QuoteBatch {
 /** Where the data comes from: the Worker reads D1 and its own routes, the local server fetches the public API. */
 export interface DataSource {
   snapshot(): Promise<Snapshot>;
-  /** Live quotes for up to ~150 keys; may throw or return [] when the provider refuses. */
+  /** Live quotes for any keys (served from the shared all-quotes feed); may throw or return [] when the provider refuses. */
   quotes(keys: string[]): Promise<Quote[] | QuoteBatch>;
   /** Daily candles (may include today's unfinished bar; callers drop it). */
   candles?(key: string, days: number): Promise<Candle[]>;
@@ -40,6 +42,8 @@ export interface DataSource {
   events?(key: string): Promise<EventCheck>;
   /** Recent news for one stock (last 7 days). */
   news?(key: string): Promise<NewsItem[]>;
+  /** Option chain near the money for one stock and expiry (YYYY-MM-DD). */
+  optionChain?(key: string, expiry: string): Promise<OptionChain>;
   /** Raw exchange status, e.g. NORMAL_OPEN. */
   marketStatus?(): Promise<string | null>;
   /** Base URL of the web app, for links. */
@@ -55,7 +59,6 @@ const BAND_TEXT: Record<string, string> = {
   STRONG_BULLISH: 'strong bullish', BULLISH_WATCHLIST: 'bullish watchlist', BUILDING_BULLISH: 'building bullish', NEUTRAL: 'neutral',
   BUILDING_BEARISH: 'building bearish', BEARISH_WATCHLIST: 'bearish watchlist', STRONG_BEARISH: 'strong bearish',
 };
-const BULLISH = new Set(['STRONG_BULLISH', 'BULLISH_WATCHLIST', 'BUILDING_BULLISH']);
 const r1 = (x: number | null | undefined) => (x == null || !Number.isFinite(x) ? null : Math.round(x * 10) / 10);
 const r2 = (x: number | null | undefined) => (x == null || !Number.isFinite(x) ? null : Math.round(x * 100) / 100);
 const pct0 = (x: number | null | undefined) => (x == null ? null : Math.round(x * 100));
@@ -79,7 +82,7 @@ async function context(ds: DataSource, keys: string[]): Promise<Ctx> {
   const now = Date.now();
   const [raw, batch] = await Promise.all([
     ds.marketStatus ? ds.marketStatus().catch(() => null) : Promise.resolve(null),
-    keys.length ? Promise.resolve(ds.quotes(keys.slice(0, 150))).then((r) => r, (e: unknown) => ({ error: e instanceof Error ? e.message : String(e) })) : Promise.resolve([] as Quote[]),
+    keys.length ? Promise.resolve(ds.quotes(keys)).then((r) => r, (e: unknown) => ({ error: e instanceof Error ? e.message : String(e) })) : Promise.resolve([] as Quote[]),
   ]);
   const err = (batch as { error?: string }).error ?? null;
   const list = err ? [] : Array.isArray(batch) ? batch : (batch as QuoteBatch).quotes;
@@ -110,6 +113,8 @@ function stockView(s: Snapshot, r: SnapshotRow, ctx: Ctx, plan: TradePlan | unde
   const kijunPct = b.now?.kijunPct ?? r.kijunPct;
   const rel = relevance({ ...r, score: points, rvol: rv.rvol ?? 0, kijunPct });
   const rp = rankPosition(s, r.key);
+  const stg = liveStage(b);
+  const d5 = scoreChange(r);
   return {
     symbol: r.sym,
     name: r.name,
@@ -132,6 +137,15 @@ function stockView(s: Snapshot, r: SnapshotRow, ctx: Ctx, plan: TradePlan | unde
     score_is_live: !!b.now,
     trend: BAND_TEXT[b.now?.band ?? r.band] ?? r.band,
     confirmed_on_two_closes: r.conf === 1,
+    stage: STAGE_LABEL[stg.stage].toLowerCase(),
+    stage_direction: stg.dir === 1 ? 'bullish' : stg.dir === -1 ? 'bearish' : null,
+    stage_is_live: stg.live,
+    stage_why: stg.why,
+    momentum_starting_now: stg.start ? { direction: stg.start.dir === 1 ? 'bullish' : 'bearish', strength: stg.start.strength, reasons: stg.start.reasons } : null,
+    score_change_5d: d5 == null ? null : b.now && r.hist?.length ? Math.round((points - r.hist[0]!) * 2) / 2 : d5,
+    size: (sizeTiers(s.rows).get(r.key) ?? 'SMALL').toLowerCase(),
+    is_fund: isFund(r),
+    has_fno: !!r.fo,
     upside_pct: m.upside,
     expected_by_date: m.days != null && r.date ? addSessions(r.date, m.days) : null,
     upside_typically_within_sessions: m.days,
@@ -153,20 +167,36 @@ function stockView(s: Snapshot, r: SnapshotRow, ctx: Ctx, plan: TradePlan | unde
     liquidity: r.liq.toLowerCase(),
     avg_traded_value_cr: r.turnoverCr,
     position_in_52w_range_pct: r.pos52,
-    rank: r.rank,
-    rank_meaning: 'relevance points 0-100 at the last close (the web app shows it as #N)',
+    rank: rel.total,
+    rank_meaning: 'relevance 0-100 (live during the session), the Scanner default order; rank_at_last_close is the pipeline value',
+    rank_at_last_close: r.rank,
     rank_position: rp.position,
     rank_total: rp.total,
     relevance: rel,
     trade_plan_verdict: plan?.verdict ?? null,
     _b: b,
     _m: m,
+    _stage: stg.stage,
   };
 }
 type View = ReturnType<typeof stockView>;
-const publicView = ({ _b, _m, ...v }: View) => (void _b, void _m, v);
+const publicView = ({ _b, _m, _stage, ...v }: View) => (void _b, void _m, void _stage, v);
 
-const VIEWS = ['best', 'fresh', 'pullback', 'momentum'] as const;
+const VIEWS = ['all', 'starting', 'best', 'fresh', 'pullback', 'large', 'momentum'] as const;
+const SORTS = ['rank', 'score', 'stage', 'score_change_5d', 'rvol', 'today_pct', 'upside_pct', 'risk_to_stop_pct', 'reward_to_risk', 'win_chance_pct', 'traded_value'] as const;
+type SortName = (typeof SORTS)[number];
+const sortVal = (v: View, k: SortName): number | null =>
+  k === 'rank' ? v.rank : k === 'score' ? v.score_points : k === 'stage' ? -STAGE_ORDER[v._stage] * 100 + (v.stage_is_live ? 50 : 0) + (v.momentum_starting_now?.strength ?? 0) : k === 'score_change_5d' ? v.score_change_5d : k === 'rvol' ? v.rvol : k === 'today_pct' ? v.today_pct : k === 'upside_pct' ? v.upside_pct : k === 'risk_to_stop_pct' ? v.risk_to_stop_pct : k === 'reward_to_risk' ? v.reward_to_risk : k === 'win_chance_pct' ? v.win_chance_pct : v.avg_traded_value_cr;
+/** Nulls last in either direction; ties by rank then traded value. */
+function sortViews(items: View[], k: SortName, order: 'desc' | 'asc'): View[] {
+  const m = order === 'asc' ? 1 : -1;
+  return [...items].sort((a, b) => {
+    const x = sortVal(a, k);
+    const y = sortVal(b, k);
+    if (x == null || y == null) return x == null && y == null ? b.rank - a.rank : x == null ? 1 : -1;
+    return m * (x - y) || b.rank - a.rank || b.avg_traded_value_cr - a.avg_traded_value_cr;
+  });
+}
 type ViewName = (typeof VIEWS)[number];
 
 export interface ToolDef {
@@ -305,7 +335,11 @@ function fnoView(r: SnapshotRow, price: number, planStopPct?: number) {
     margin_rs: null,
     margin_reason: 'set by the exchange (SPAN + exposure) and the broker; not available from a read-only source',
     option_premium: null,
-    option_premium_reason: 'option quotes are not fetched; check the option chain',
+    option_premium_reason: 'call fno_setups with with_premium=true for live premiums',
+    ideas: Object.fromEntries((['buy', 'sell', 'futures'] as const).map((p) => {
+      const i = foIdea(r, p, { price });
+      return [p === 'buy' ? 'buy_options' : p === 'sell' ? 'sell_options' : 'futures', i ? { label: i.label, expiry: i.expiry, stop_price: i.stop, target_price: i.target, cushion_pct: i.cushionPct, fit: i.fit } : null];
+    })),
     short_history_method: f.side === 'short' ? 'same desk rules replayed on the mirrored price series; equity-delivery charges (conservative for futures)' : null,
   };
 }
@@ -357,50 +391,115 @@ export const TOOLS: ToolDef[] = [
     name: 'find_setups',
     title: 'Find setups',
     description:
-      'Ranked list of bullish Ichimoku setups, computed exactly as the web app Scanner/Desk: price, prev_close, change_abs, today_pct (signed), as_of, ichimoku_score (0-7 whole points), rvol, upside_pct + expected_by_date, risk_to_stop_pct + stop_price, reward_to_risk, win_chance_pct, rank. ' +
-      'Views: "best" = score 6+, confirmed, liquid, not extended, ranked by reward:risk weighted by win chance; "fresh" = trend started in the last 5 sessions; "pullback" = within 2% above Kijun (tight stop); "momentum" = up most today on volume (needs market hours). ' + FIELDS_NOTE,
+      'Scan every stock (about 1,300 NSE names) exactly as the web Scanner does, with live prices for all of them during market hours: price, prev_close, today_pct (signed), ichimoku_score (whole points, live), stage (starting/fresh/pullback/trending/building/extended, early first), momentum_starting_now (live early signal with reasons), score_change_5d, size (large/mid/small by traded value: top 100 / next 150 / rest), rvol, upside_pct + expected_by_date, risk_to_stop_pct + stop_price, reward_to_risk, win_chance_pct, rank (0-100, the default order). ' +
+      'Views: "all" = every bullish stock; "starting" = trends forming now (earliest entries; live during market hours); "best" = score 6+, confirmed, not extended; "fresh" = confirmed in the last 5 sessions; "pullback" = older trend back within 2% of Kijun; "large" = the 100 most traded stocks; "momentum" = up most today on volume. ' +
+      'Filter by size and direction, sort by any column (sort_by + order). Call explain_metrics for how each number is computed. ' + FIELDS_NOTE,
     inputSchema: {
       type: 'object',
       properties: {
-        view: { type: 'string', enum: [...VIEWS], default: 'best' },
-        limit: { type: 'number', minimum: 1, maximum: 40, default: 15 },
-        min_score: { type: 'number', minimum: 0, maximum: 7, description: 'Minimum Ichimoku score (default 6 for best, 4 otherwise).' },
-        exchange: { type: 'string', enum: ['ALL', 'NSE', 'BSE'], default: 'ALL' },
-        live: { type: 'boolean', default: true, description: 'Use live prices and live (provisional) scores when the market is open.' },
+        view: { type: 'string', enum: [...VIEWS], default: 'all' },
+        direction: { type: 'string', enum: ['bullish', 'bearish'], default: 'bullish', description: 'bearish lists downtrends (for shorts / puts)' },
+        size: { type: 'string', enum: ['any', 'large', 'mid', 'small'], default: 'any' },
+        sort_by: { type: 'string', enum: [...SORTS], default: 'rank' },
+        order: { type: 'string', enum: ['desc', 'asc'], default: 'desc', description: 'desc = high to low' },
+        limit: { type: 'number', minimum: 1, maximum: 50, default: 15 },
+        min_score: { type: 'number', minimum: 0, maximum: 7, description: 'Minimum score strength (default 2; 6 for view "best")' },
+        fno_only: { type: 'boolean', default: false },
+        include_illiquid: { type: 'boolean', default: false, description: 'Include poor liquidity (< Rs 5 crore a day) and ETFs/funds' },
       },
       additionalProperties: false,
     },
     async run(ds, a) {
       const s = await ds.snapshot();
-      const view = (VIEWS as readonly string[]).includes(str(a.view)) ? (str(a.view) as ViewName) : 'best';
-      const limit = Math.max(1, Math.min(40, Math.round(num(a.limit, 15))));
-      const minScore = num(a.min_score, view === 'best' ? 6 : 4);
-      const ex = str(a.exchange, 'ALL');
+      const view = (VIEWS as readonly string[]).includes(str(a.view)) ? (str(a.view) as ViewName) : 'all';
+      const bear = str(a.direction) === 'bearish';
+      const sizeF = ['large', 'mid', 'small'].includes(str(a.size)) ? str(a.size) : view === 'large' ? 'large' : 'any';
+      const sortBy: SortName = (SORTS as readonly string[]).includes(str(a.sort_by)) ? (str(a.sort_by) as SortName) : view === 'starting' ? 'stage' : view === 'momentum' ? 'today_pct' : 'rank';
+      const order = str(a.order) === 'asc' ? 'asc' : 'desc';
+      const limit = Math.max(1, Math.min(50, Math.round(num(a.limit, 15))));
+      const minScore = num(a.min_score, view === 'best' ? 6 : 2);
       const plans = new Map((s.plans ?? []).map((p) => [p.key, p]));
-      let pool = s.rows.filter((r) => BULLISH.has(r.band) && r.liq !== 'POOR' && (ex === 'ALL' || r.ex === ex));
-      if (view === 'best') pool = pool.filter((r) => r.conf === 1 && r.kijunPct >= 0 && r.kijunPct <= 6);
-      if (view === 'fresh') pool = pool.filter((r) => r.age > 0 && r.age <= 5);
-      if (view === 'pullback') pool = pool.filter((r) => r.kijunPct >= 0 && r.kijunPct <= 2);
-      // Live quotes for the most relevant 150 (one call); the rest keep the last close.
-      pool.sort((x, y) => y.score - x.score || y.rank - x.rank);
-      const ctx = await context(ds, bool(a.live, true) || view === 'momentum' ? pool.slice(0, 150).map((r) => r.key) : []);
-      let items = pool.map((r) => stockView(s, r, ctx, plans.get(r.key), ds)).filter((v) => v.score_points >= minScore);
+      const sizes = sizeTiers(s.rows);
+      const pool = s.rows.filter((r) => (bool(a.include_illiquid, false) || (r.liq !== 'POOR' && !isFund(r))) && (!bool(a.fno_only, false) || !!r.fo) && (sizeF === 'any' || sizes.get(r.key) === sizeF.toUpperCase()));
+      const ctx = await context(ds, pool.map((r) => r.key));
+      const dirOk = (v: View) => (bear ? v.score_points <= -minScore : v.score_points >= minScore);
+      let items = pool.map((r) => stockView(s, r, ctx, plans.get(r.key), ds)).filter(dirOk);
+      if (view === 'starting') items = items.filter((v) => v._stage === 'STARTING' && v.stage_direction === (bear ? 'bearish' : 'bullish'));
+      if (view === 'best') items = items.filter((v) => v.confirmed_on_two_closes === !bear && (bear ? true : (v.pct_above_kijun ?? 99) >= 0 && (v.pct_above_kijun ?? 99) <= 6));
+      if (view === 'fresh') items = items.filter((v) => v._stage === 'FRESH');
+      if (view === 'pullback') items = items.filter((v) => v._stage === 'PULLBACK');
       if (view === 'momentum') {
-        if (!ctx.quotes.size) return { view, market_status: ctx.market, stocks: [], note: 'Momentum needs live prices; none are available now (market closed or the data provider refused). Try view "best".' };
-        items = items.filter((v) => (v.today_pct ?? 0) > 0).sort((x, y) => y._b.momentum - x._b.momentum);
-      } else {
-        items.sort((x, y) => bestSetupOrder({ score: x.score_points, m: x._m, rank: x.rank }, { score: y.score_points, m: y._m, rank: y.rank }));
+        if (!ctx.quotes.size) return { view, market_status: ctx.market, stocks: [], note: 'Momentum needs live prices; none are available now (market closed or the data provider refused). Try view "starting" or "best".' };
+        items = items.filter((v) => (bear ? (v.today_pct ?? 0) < 0 : (v.today_pct ?? 0) > 0));
       }
+      const sorted = sortViews(items, sortBy, bear && sortBy === 'score' ? (order === 'desc' ? 'asc' : 'desc') : order);
       return {
         view,
+        direction: bear ? 'bearish' : 'bullish',
+        sort_by: sortBy,
+        order,
         as_of: isoIst(ctx.now),
         market_status: ctx.market,
-        prices: ctx.quotes.size ? (ctx.stale ? 'last good quotes (provider refused fresh ones)' : 'live quotes') : `close of ${s.rows[0]?.date ?? istDate(s.asof)}`,
-        matching: items.length,
-        stocks: items.slice(0, limit).map(publicView),
-        how_to_read: `${FIELDS_NOTE} upside_pct and win_chance_pct come from this stock's past signals (blended with all stocks). reward_to_risk = upside / risk. setup_strength = reward_to_risk x win chance.`,
+        prices: ctx.quotes.size ? (ctx.stale ? 'last good quotes (provider refused fresh ones)' : 'live quotes for every stock') : `close of ${s.rows[0]?.date ?? istDate(s.asof)}`,
+        matching: sorted.length,
+        stocks: sorted.slice(0, limit).map(publicView),
+        how_to_read: `${FIELDS_NOTE} stage orders the move: starting (earliest) > fresh > pullback > trending > building > extended (late). momentum_starting_now is a live, provisional signal. upside_pct and win_chance_pct come from this stock's past signals (blended with all stocks). For bearish rows those long-side fields do not apply: use fno_setups.`,
         note: DISCLAIMER,
       };
+    },
+  },
+  {
+    name: 'momentum_scan',
+    title: 'Momentum starting now',
+    description:
+      'The earliest signals: stocks whose Ichimoku trend is turning RIGHT NOW (live), before the move has run. A stock qualifies when, on volume at least 1.3x normal and with a day move of 0.5-6% (not already spent), price broke through the cloud today or the live score is 4+ and 2+ points above the last close (or a setup that started forming at the last close extends today), and price is within 6% of Kijun. ' +
+      'Outside market hours it returns the daily "starting" stage instead (first close with every condition, or score up 3+ in 5 sessions). Each row has reasons and a strength used for ordering. Provisional until the 15:30 close.',
+    inputSchema: {
+      type: 'object',
+      properties: { direction: { type: 'string', enum: ['bullish', 'bearish', 'both'], default: 'bullish' }, size: { type: 'string', enum: ['any', 'large', 'mid', 'small'], default: 'any' }, fno_only: { type: 'boolean', default: false }, limit: { type: 'number', minimum: 1, maximum: 50, default: 20 } },
+      additionalProperties: false,
+    },
+    async run(ds, a) {
+      const s = await ds.snapshot();
+      const want = str(a.direction, 'bullish');
+      const sizeF = str(a.size, 'any');
+      const sizes = sizeTiers(s.rows);
+      const pool = s.rows.filter((r) => r.liq !== 'POOR' && !isFund(r) && (!bool(a.fno_only, false) || !!r.fo) && (sizeF === 'any' || sizes.get(r.key) === sizeF.toUpperCase()));
+      const ctx = await context(ds, pool.map((r) => r.key));
+      const plans = new Map((s.plans ?? []).map((p) => [p.key, p]));
+      const okDir = (d: 1 | -1 | 0) => (want === 'both' ? d !== 0 : want === 'bearish' ? d === -1 : d === 1);
+      const live = pool.map((r) => ({ r, st: momentumStart(toBoardRow(r, ctx.quotes.get(r.key), undefined)) })).filter((x) => x.st && okDir(x.st.dir)).sort((x, y) => y.st!.strength - x.st!.strength);
+      const lim = Math.max(1, Math.min(50, Math.round(num(a.limit, 20))));
+      if (live.length || ctx.market === 'open') {
+        return {
+          basis: 'live',
+          as_of: isoIst(ctx.now),
+          market_status: ctx.market,
+          matching: live.length,
+          stocks: live.slice(0, lim).map(({ r }) => publicView(stockView(s, r, ctx, plans.get(r.key), ds))),
+          note: `Live and provisional: a start can fail by the close. ${DISCLAIMER}`,
+        };
+      }
+      const daily = pool.map((r) => stockView(s, r, ctx, plans.get(r.key), ds)).filter((v) => v._stage === 'STARTING' && okDir(v.stage_direction === 'bullish' ? 1 : v.stage_direction === 'bearish' ? -1 : 0));
+      return {
+        basis: 'last close (market not open)',
+        as_of: isoIst(ctx.now),
+        market_status: ctx.market,
+        matching: daily.length,
+        stocks: sortViews(daily, 'rank', 'desc').slice(0, lim).map(publicView),
+        note: DISCLAIMER,
+      };
+    },
+  },
+  {
+    name: 'explain_metrics',
+    title: 'Explain metrics',
+    description: 'How every number in this scanner is calculated and how to use it (score, stage, momentum, volume, upside, risk, reward:risk, win chance, rank, F&O fit, strike, cushion, premium ...). The same text the web app shows behind its info buttons.',
+    inputSchema: { type: 'object', properties: { metric: { type: 'string', enum: Object.keys(GLOSSARY), description: 'Omit for all' } }, additionalProperties: false },
+    async run(_ds, a) {
+      const id = str(a.metric);
+      const g = GLOSSARY as Record<string, unknown>;
+      return id && g[id] ? { [id]: g[id] } : GLOSSARY;
     },
   },
   {
@@ -654,46 +753,100 @@ export const TOOLS: ToolDef[] = [
     name: 'fno_setups',
     title: 'F&O setups',
     description:
-      'Stocks with NSE futures & options, split by direction: "long" (bullish score 2+: long future or ATM call) and "short" (bearish score -2 or less: short future or ATM put). ' +
-      'Each row: the stock fields of find_setups plus fno {side, expected_move_pct (negative for shorts) and expected_by_date, risk_to_stop_pct, stop_price, reward_to_risk, win_chance_pct, lot, contract_expiry, contract_value_rs, risk_per_lot_rs, reward_per_lot_rs, atm_strike, option_type}. ' +
-      'Same numbers as the web F&O tab. Margin and option premiums are not available (null with reason). ' + FIELDS_NOTE,
+      'Stocks with NSE futures & options, as concrete trade ideas for the play you choose, exactly as the web F&O page shows them. ' +
+      'play "buy_options": buy a call (bullish) or put (bearish) at the money; early-stage trends rank first because the move must come before expiry. ' +
+      'play "sell_options": sell a put below support (bullish) or a call above resistance (bearish), strike at or beyond the trend stop; established trends with a wide cushion rank first; needs a score of 4+. ' +
+      'play "futures": long or short one lot, with rupees per lot at the stop and at the typical move. ' +
+      'Each row: stock fields of find_setups plus idea {label e.g. "BUY 1500 CE", strike, option_type, expiry, sessions_to_expiry, lot, stop, target, expected move, reward_to_risk, win_chance_pct, cushion_pct / cushion_atr (sellers), time_fit (buyers), fit 0-100 with its parts}. ' +
+      'with_premium adds the live option premium (ltp, bid/ask, OI, IV, delta, PoP, cost or credit per lot, breakeven) for the top rows. Margin is not available. ' + FIELDS_NOTE,
     inputSchema: {
       type: 'object',
       properties: {
-        side: { type: 'string', enum: ['long', 'short'], default: 'long' },
+        play: { type: 'string', enum: ['buy_options', 'sell_options', 'futures'], default: 'buy_options' },
+        direction: { type: 'string', enum: ['bullish', 'bearish'], default: 'bullish' },
+        side: { type: 'string', enum: ['long', 'short'], description: 'Deprecated: same as direction bullish/bearish' },
+        stage: { type: 'string', enum: ['any', 'early', 'starting', 'fresh', 'pullback', 'trending'], default: 'any', description: 'early = starting + fresh' },
+        size: { type: 'string', enum: ['any', 'large', 'mid', 'small'], default: 'any' },
+        confirmed_only: { type: 'boolean', default: false, description: 'Only trends confirmed on two closes' },
+        max_risk_per_lot_rs: { type: 'number', description: 'Futures: cap on the rupee loss per lot at the stop' },
+        sort_by: { type: 'string', enum: ['fit', 'stage', 'score', 'reward_to_risk', 'win_chance_pct', 'expected_move_pct', 'cushion_atr', 'sessions_to_expiry', 'traded_value'], default: 'fit' },
+        order: { type: 'string', enum: ['desc', 'asc'], default: 'desc' },
         limit: { type: 'number', minimum: 1, maximum: 40, default: 15 },
-        confirmed_only: { type: 'boolean', default: true, description: 'Only setups whose conditions held on two closes' },
-        max_risk_per_lot_rs: { type: 'number', description: 'Optional cap on the rupee loss per lot at the stop' },
+        with_premium: { type: 'boolean', default: false, description: 'Fetch the live option premium for the first 5 rows (options plays only)' },
       },
       additionalProperties: false,
     },
     async run(ds, a) {
       const s = await ds.snapshot();
-      const side = str(a.side, 'long') === 'short' ? 'short' : 'long';
+      const play: FoPlay = str(a.play) === 'sell_options' ? 'sell' : str(a.play) === 'futures' ? 'futures' : 'buy';
+      const bear = str(a.direction) === 'bearish' || str(a.side) === 'short';
       const limit = Math.max(1, Math.min(40, Math.round(num(a.limit, 15))));
       const cap = optNum(a.max_risk_per_lot_rs);
+      const stageF = str(a.stage, 'any');
+      const sizeF = str(a.size, 'any');
       const plans = new Map((s.plans ?? []).map((p) => [p.key, p]));
+      const sizes = sizeTiers(s.rows);
       const all = s.rows.filter((r) => r.fo);
-      if (!all.length) return { side, stocks: [], note: 'F&O contracts are added by the daily pipeline; none in this snapshot yet.' };
-      let pool = all.filter((r) => (side === 'long' ? r.score >= 2 : r.score <= -2));
-      if (bool(a.confirmed_only, true)) pool = pool.filter((r) => r.conf === (side === 'long' ? 1 : -1));
-      pool.sort((x, y) => Math.abs(y.score) - Math.abs(x.score) || y.turnoverCr - x.turnoverCr);
-      const ctx = await context(ds, pool.slice(0, 150).map((r) => r.key));
-      const items = pool.map((r) => {
-        const v = stockView(s, r, ctx, plans.get(r.key), ds);
-        const fno = fnoView(r, v.price, side === 'long' ? plans.get(r.key)?.stopPct : undefined) as ReturnType<typeof fnoView> & { reward_to_risk?: number | null; win_chance_pct?: number | null; risk_per_lot_rs?: number | null };
-        return { v, fno, strength: fno.reward_to_risk != null && fno.win_chance_pct != null ? fno.reward_to_risk * fno.win_chance_pct : -1 };
-      })
-        .filter((x) => cap == null || (x.fno.risk_per_lot_rs ?? Infinity) <= cap)
-        .sort((x, y) => Math.floor(Math.abs(y.v.score_points_at_last_close)) - Math.floor(Math.abs(x.v.score_points_at_last_close)) || y.strength - x.strength);
+      if (!all.length) return { play, stocks: [], note: 'F&O contracts are added by the daily pipeline; none in this snapshot yet.' };
+      const ctx = await context(ds, all.map((r) => r.key));
+      const today = istDate(ctx.now);
+      const items = all
+        .filter((r) => sizeF === 'any' || sizes.get(r.key) === sizeF.toUpperCase())
+        .map((r) => {
+          const v = stockView(s, r, ctx, plans.get(r.key), ds);
+          const idea = foIdea(r, play, { price: v.price, score: v.score_points, stage: v._stage, rvol: v.rvol, planStopPct: bear ? null : plans.get(r.key)?.stopPct, today });
+          return { r, v, idea };
+        })
+        .filter((x): x is { r: SnapshotRow; v: View; idea: FoIdea } => !!x.idea && (x.idea.dir === -1) === bear)
+        .filter(({ r, idea }) => !bool(a.confirmed_only, false) || r.conf === idea.dir)
+        .filter(({ v }) => stageF === 'any' || (stageF === 'early' ? v._stage === 'STARTING' || v._stage === 'FRESH' : v._stage === stageF.toUpperCase()))
+        .filter(({ idea }) => cap == null || (idea.riskPerLot ?? Infinity) <= cap);
+      const key = str(a.sort_by, 'fit');
+      const val = ({ v, idea }: { r: SnapshotRow; v: View; idea: FoIdea }): number | null =>
+        key === 'stage' ? -STAGE_ORDER[v._stage] : key === 'score' ? Math.abs(v.score_points) : key === 'reward_to_risk' ? idea.rr : key === 'win_chance_pct' ? idea.win : key === 'expected_move_pct' ? idea.upside : key === 'cushion_atr' ? idea.cushionAtr : key === 'sessions_to_expiry' ? idea.sessionsToExpiry : key === 'traded_value' ? v.avg_traded_value_cr : idea.fit;
+      const m = str(a.order) === 'asc' ? 1 : -1;
+      items.sort((x, y) => {
+        const [p, q] = [val(x), val(y)];
+        if (p == null || q == null) return p == null && q == null ? 0 : p == null ? 1 : -1;
+        return m * (p - q) || y.idea.fit - x.idea.fit;
+      });
+      const top = items.slice(0, limit);
+      const chains = new Map<string, OptionChain | { error: string }>();
+      if (bool(a.with_premium, false) && play !== 'futures' && ds.optionChain) {
+        await Promise.all(top.slice(0, 5).map(async ({ r, idea }) => {
+          try {
+            chains.set(r.key, await ds.optionChain!(r.key, idea.expiry));
+          } catch (e) {
+            chains.set(r.key, { error: e instanceof Error ? e.message : String(e) });
+          }
+        }));
+      }
       return {
-        side,
+        play: play === 'buy' ? 'buy_options' : play === 'sell' ? 'sell_options' : 'futures',
+        direction: bear ? 'bearish' : 'bullish',
         as_of: isoIst(ctx.now),
         market_status: ctx.market,
         fno_stocks: all.length,
         matching: items.length,
-        stocks: items.slice(0, limit).map((x) => ({ ...publicView(x.v), fno: x.fno })),
-        how_to_read: `${FIELDS_NOTE} For shorts, the top-level upside/win fields are the long-side figures; use the fno block. Futures are leveraged and gaps can jump the stop.`,
+        stocks: top.map(({ r, v, idea }) => {
+          const ch = chains.get(r.key);
+          const prem = ch && !('error' in ch) ? premiumOf(idea, ch) : null;
+          return {
+            ...publicView(v),
+            idea: {
+              label: idea.label, action: idea.action, option_type: idea.optionType, strike: idea.strike, expiry: idea.expiry, expiry_note: idea.expiryNote, sessions_to_expiry: idea.sessionsToExpiry, lot: idea.lot,
+              stop_price: idea.stop, risk_to_stop_pct: idea.risk, target_price: idea.target, expected_move_pct: idea.upside == null ? null : idea.dir * idea.upside, expected_by_date: idea.expectedBy,
+              reward_to_risk: idea.rr, win_chance_pct: pct0(idea.win), win_chance_sample: idea.n, cushion_pct: idea.cushionPct, cushion_atr: idea.cushionAtr, time_fit: idea.timeFit,
+              contract_value_rs: idea.contractValue, risk_per_lot_rs: idea.riskPerLot, reward_per_lot_rs: idea.rewardPerLot,
+              fit: idea.fit, fit_parts: idea.fitParts,
+              premium: prem ? { ltp: prem.ltp, bid: prem.bid, ask: prem.ask, spread_pct: prem.spreadPct, oi: prem.oi, iv: prem.iv, delta: prem.delta, pop_pct: prem.pop, per_lot_rs: prem.perLot, breakeven: prem.breakeven, max_loss_per_lot_rs: prem.maxLossPerLot, credit_per_lot_rs: prem.creditPerLot } : null,
+              premium_reason: prem ? null : play === 'futures' ? 'futures: no premium' : ch && 'error' in ch ? `option chain unavailable: ${ch.error}` : bool(a.with_premium, false) ? 'not fetched for this row (first 5 only) or strike not in the chain' : 'set with_premium=true to fetch',
+              margin_rs: null,
+              margin_reason: 'set by the exchange and the broker; not available from a read-only source',
+            },
+          };
+        }),
+        how_to_read: `${FIELDS_NOTE} Levels (stop, target) are on the stock. Option buyers lose at most the premium; option sellers keep the credit only if price stays beyond the strike and can lose more; futures are leveraged and gaps can jump the stop. Call explain_metrics for fit, strike, cushion and premium.`,
         note: DISCLAIMER,
       };
     },

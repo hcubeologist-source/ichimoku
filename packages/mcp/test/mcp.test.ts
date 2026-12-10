@@ -39,7 +39,7 @@ describe('mcp protocol', () => {
     expect((init!.result as { protocolVersion: string }).protocolVersion).toBe('2025-06-18');
     expect(await handleRpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, ds)).toBeNull();
     const tools = await handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, ds);
-    expect((tools!.result as { tools: { name: string }[] }).tools.map((t) => t.name)).toEqual(['market_overview', 'find_setups', 'analyze_stock', 'check_position', 'fno_setups', 'compare_stocks', 'search_stocks', 'market_news']);
+    expect((tools!.result as { tools: { name: string }[] }).tools.map((t) => t.name)).toEqual(['market_overview', 'find_setups', 'momentum_scan', 'explain_metrics', 'analyze_stock', 'check_position', 'fno_setups', 'compare_stocks', 'search_stocks', 'market_news']);
     const batch = await handleBody([{ jsonrpc: '2.0', id: 3, method: 'ping' }, { jsonrpc: '2.0', method: 'notifications/cancelled' }], ds);
     expect(batch).toEqual([{ jsonrpc: '2.0', id: 3, result: {} }]);
     const prompt = await handleRpc({ jsonrpc: '2.0', id: 4, method: 'prompts/get', params: { name: 'discuss_opportunities', arguments: { focus: 'banks' } } }, ds);
@@ -47,13 +47,17 @@ describe('mcp protocol', () => {
     expect((await handleRpc({ jsonrpc: '2.0', id: 5, method: 'nope' }, ds))!.error!.code).toBe(-32601);
   });
 
-  it('find_setups "best" keeps confirmed, not-extended 6+ and ranks by reward:risk x win', async () => {
+  it('find_setups "best" keeps confirmed, not-extended 6+ ordered by rank; sorts on any column', async () => {
     const r = await call('find_setups', { view: 'best' });
     const stocks = r.stocks as { symbol: string; reward_to_risk: number; win_chance_pct: number; trade_plan_verdict: string | null }[];
     expect(stocks.map((s) => s.symbol)).toEqual(['ALPHA', 'BETA']);
     expect(stocks[0]!.win_chance_pct).toBe(45);
     expect(stocks[0]!.trade_plan_verdict).toBe('WATCH');
-    expect((await call('find_setups', { view: 'fresh', min_score: 4 })).stocks).toHaveLength(4);
+    // Fresh = confirmed in the last 5 sessions and not extended (GAMMA is 9% above Kijun: extended).
+    expect(((await call('find_setups', { view: 'fresh', min_score: 4 })).stocks as { symbol: string }[]).map((s) => s.symbol).sort()).toEqual(['ALPHA', 'BETA', 'DELTA']);
+    const asc = (await call('find_setups', { sort_by: 'score', order: 'asc' })).stocks as { score_points: number }[];
+    expect(asc.map((s) => s.score_points)).toEqual([...asc.map((s) => s.score_points)].sort((x, y) => x - y));
+    expect((await call('explain_metrics', { metric: 'score' })).score).toBeTruthy();
     expect(((await call('find_setups', { view: 'momentum' })).note as string)).toMatch(/live prices/);
   });
 
