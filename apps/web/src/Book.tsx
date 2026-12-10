@@ -102,14 +102,23 @@ export function Book({ book }: { book: BookId }) {
 
           {attention.length > 0 && (
             <Card className="!p-0">
-              <div className="flex items-center gap-2 border-b border-line px-4 py-3 sm:px-5"><span className="text-warn">{Icons.warn}</span><h2 className="text-[15px] font-semibold">Needs attention</h2><span className="text-xs text-muted">{attention.length} position{attention.length === 1 ? '' : 's'} weakening or with an exit signal</span></div>
+              <div className="flex items-center gap-2 border-b border-line px-4 py-3 sm:px-5"><span className="text-warn">{Icons.warn}</span><h2 className="text-[15px] font-semibold">Needs attention</h2><span className="ml-auto text-xs text-muted sm:ml-0">{attention.length}<span className="hidden sm:inline"> position{attention.length === 1 ? '' : 's'} weakening or with an exit signal</span></span></div>
               <ul>
                 {attention.map((x) => (
-                  <li key={x.p.symbol} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line/70 px-4 py-2.5 last:border-0 sm:px-5">
-                    <Link to="/stock/$key" params={{ key: x.p.key ?? '' }} className="w-28 font-semibold hover:underline">{x.p.symbol}</Link>
-                    <Dot tone={HEALTH_TONE[x.h!.level]}>{HEALTH_TEXT[x.h!.level]}</Dot>
-                    <span className="min-w-0 flex-1 text-sm text-muted">{x.h!.reasons.join('; ')}. <span className="text-fg">{x.step?.text}</span></span>
-                    {!readOnly && <Button size="sm" variant="danger" onClick={() => setDialog({ kind: 'trade', initial: { stock: { key: x.p.key, sym: x.p.symbol, name: x.p.name, ex: x.p.key?.startsWith('BSE') ? 'BSE' : 'NSE' }, side: 'sell', qty: x.p.qty } })}>Sell</Button>}
+                  <li key={x.p.symbol} className="border-b border-line/70 last:border-0">
+                    <div className="flex items-start gap-3 px-4 py-2.5 sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-1 sm:px-5">
+                      <div className="min-w-0 flex-1 sm:flex sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-1">
+                        <div className="flex items-center justify-between gap-2 sm:contents">
+                          <Link to="/stock/$key" params={{ key: x.p.key ?? '' }} className="font-semibold hover:underline sm:w-28">{x.p.symbol}</Link>
+                          <Dot tone={HEALTH_TONE[x.h!.level]}>{HEALTH_TEXT[x.h!.level]}</Dot>
+                        </div>
+                        <p className="mt-0.5 text-[13px] leading-snug text-muted sm:mt-0 sm:min-w-0 sm:flex-1 sm:text-sm">
+                          <span className="line-clamp-2 sm:line-clamp-none">{x.h!.reasons.join('; ')}.</span>{' '}
+                          <span className="hidden text-fg sm:inline">{x.step?.text}</span>
+                        </p>
+                      </div>
+                      {!readOnly && <Button size="sm" variant="danger" className="hidden sm:inline-flex" onClick={() => setDialog({ kind: 'trade', initial: { stock: { key: x.p.key, sym: x.p.symbol, name: x.p.name, ex: x.p.key?.startsWith('BSE') ? 'BSE' : 'NSE' }, side: 'sell', qty: x.p.qty } })}>Sell</Button>}
+                    </div>
                   </li>
                 ))}
               </ul>

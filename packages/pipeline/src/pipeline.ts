@@ -47,7 +47,7 @@ export interface Deps {
   publish: (p: Payload) => Promise<void>;
   now: () => number;
   log: (s: string) => void;
-  opts: { limit?: number; full?: boolean; publishEvery?: number; includeBse?: boolean; concurrency?: number; historyDays?: number; minTurnoverCr?: number; maxPlans?: number; maxIntel?: number };
+  opts: { limit?: number; full?: boolean; publishEvery?: number; historyBudgetMs?: number; includeBse?: boolean; concurrency?: number; historyDays?: number; minTurnoverCr?: number; maxPlans?: number; maxIntel?: number };
 }
 
 const DAY = 86_400_000;
@@ -66,7 +66,7 @@ export async function runPipeline(d: Deps) {
     log(`time ${name}: ${timings[name]}s`);
     lapAt = t;
   };
-  const stats = { instruments: 0, quoted: 0, backfilled: 0, toppedUp: 0, refetched: 0, failed: 0, adjusted: 0, skippedNoHistory: 0, skippedIlliquid: 0 };
+  const stats = { stale: 0, deferred: 0, instruments: 0, quoted: 0, backfilled: 0, toppedUp: 0, refetched: 0, failed: 0, adjusted: 0, skippedNoHistory: 0, skippedIlliquid: 0 };
 
   const master = await d.loadMaster();
   const universe: Instrument[] = buildUniverse(master, { includeBse: d.opts.includeBse });
@@ -130,6 +130,16 @@ export async function runPipeline(d: Deps) {
           stats.toppedUp++;
         }
       }
+      // Out of time for history downloads (the provider's request quota is the limit): keep what is cached for this
+      // stock (its row shows its own older date) or leave it for the next attempt. The run still finishes and publishes.
+      if (fetchFull && Date.now() - startedAt > (d.opts.historyBudgetMs ?? 12 * 60_000)) {
+        if (s && s.candles.length >= 100) {
+          stats.stale++;
+          const row = buildSnapshotRow(inst, dropPartial(s.candles, now));
+          if (row) rows.set(inst.key, row);
+        } else stats.deferred++;
+        return;
+      }
       if (fetchFull) {
         const candles = await client.dailyCandles(inst.key, from, today, { priority: Priority.BACKFILL });
         if (candles.length === 0) {
@@ -168,7 +178,7 @@ export async function runPipeline(d: Deps) {
     }
   };
 
-  const every = d.opts.publishEvery ?? 400;
+  const every = d.opts.publishEvery ?? 200;
   let next = 0;
   let nextPublish = every;
   const worker = async () => {
@@ -286,7 +296,7 @@ export async function runPipeline(d: Deps) {
   feed.sort((a, b) => b.ts - a.ts);
   log(`intel lookups: ${intelCalls}`);
   log(`plans: ${plans.length} (${plans.filter((p) => p.verdict === 'BUY_SETUP').length} BUY SETUP)`);
-  await d.publish({ asof: d.now(), rows: all, complete: true, progress: { done, total: order.length }, stats: { ...stats }, regime, evidence: { pooled: evidence, accuracy }, plans, news: feed.slice(0, 250) });
+  await d.publish({ asof: d.now(), rows: all, complete: stats.deferred === 0, progress: { done, total: order.length }, stats: { ...stats }, regime, evidence: { pooled: evidence, accuracy }, plans, news: feed.slice(0, 250) });
   lap('publish');
   log(`done: ${rows.size} rows; ${JSON.stringify(stats)}`);
   return { rows: [...rows.values()], stats, timings };
