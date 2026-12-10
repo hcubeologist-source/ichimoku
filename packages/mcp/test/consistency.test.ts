@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  buildSnapshotRow, displayScore, foIdea, liveLevels, priceView, rvolOf, setupMetrics, toBoardRow,
+  buildSnapshotRow, displayScore, foIdea, healthOf, liveLevels, priceView, rvolOf, setupMetrics, stopOf, toBoardRow,
   type Candle, type Instrument, type Quote, type SnapshotRow,
 } from '@ichimoku/core';
 import { handleRpc, type DataSource, type Snapshot } from '../src';
@@ -237,6 +237,44 @@ describe('MCP matches the web app row, same functions', () => {
     const a = await call(ds, 'analyze_stock', { symbol: rows[0]!.sym });
     expect(a.fno.has_fno).toBe(true);
     for (const r of rows) { delete r.fo; delete r.expS; }
+    Date.now = realNow;
+  });
+
+  it('top_buys and portfolio_review use the web app numbers (setupMetrics, healthOf, valueHoldings) on live quotes', async () => {
+    at(nextSessionTs);
+    const quotes = new Map(rows.map((r, i) => [r.key, quoteFor(r, i)]));
+    const ds = source(quotes);
+    const out = await call(ds, 'top_buys', { min_score: 0, min_reward_to_risk: 0, limit: 30 });
+    expect(out.buys.length).toBeGreaterThan(0);
+    let prev = Infinity;
+    for (const b of out.buys) {
+      const r = rows.find((x) => x.sym === b.symbol)!;
+      const board = toBoardRow(r, quotes.get(r.key), undefined);
+      const m = setupMetrics(r, { price: board.ltp });
+      expect(r.conf).toBe(1);
+      expect(b.price).toBe(board.ltp);
+      expect(b.risk_to_stop_pct).toBe(m.risk);
+      expect(b.reward_to_risk).toBe(m.rr);
+      expect(b.win_chance_pct).toBe(Math.round(m.win! * 100));
+      expect(b.stop_price).toBe(stopOf(r, board.ltp)!.stop);
+      expect(b.trend_health).toBe(healthOf(board).level);
+      expect(b.setup_strength).toBeLessThanOrEqual(prev);
+      prev = b.setup_strength;
+    }
+    const held = rows.slice(0, 8);
+    const pr = await call(ds, 'portfolio_review', { holdings: held.map((r) => ({ symbol: r.sym, qty: 10, avg_price: r.close })) });
+    expect(pr.positions).toHaveLength(8);
+    for (const p of pr.positions) {
+      const r = rows.find((x) => x.sym === p.symbol)!;
+      const board = toBoardRow(r, quotes.get(r.key), undefined);
+      expect(p.price).toBe(board.ltp);
+      expect(p.health.level).toBe(healthOf(board).level);
+      expect(p.pnl).toBeCloseTo(10 * (board.ltp - r.close), 1);
+      if (p.suggested_stop != null) expect(p.suggested_stop).toBeLessThan(board.ltp);
+    }
+    const order = { stop: 0, exit: 1, weak: 2, target: 3, hold: 4, strong: 5 } as Record<string, number>;
+    const kinds = pr.positions.map((p: { action_kind: string }) => order[p.action_kind]!);
+    expect(kinds).toEqual([...kinds].sort((x: number, y: number) => x - y));
     Date.now = realNow;
   });
 });

@@ -9,6 +9,8 @@ import {
   hasHalfPoint, ichimokuDetail, isoIst, istDate, levelsOf, marketStatusOf, priceView, relevance, rvolOf, scoreBreakdown, setupMetrics,
   foSetup, setupStrength, signalHistory, stockTrades, stopOf, suggestedStops, targetBeforeStop, toBoardRow,
   foIdea, GLOSSARY, isFund, liveStage, momentumStart, premiumOf, scoreChange, sizeTiers, STAGE_LABEL, STAGE_ORDER,
+  actionFor, bestSetupOrder, EXTENDED_PCT, HEALTH_LABEL, HEALTH_RANK, healthOf, holdingsOf, relevanceOf, summarize, valueHoldings,
+  type BoardRow, type Health, type MyStock, type PersonalKind, type Position, type Txn,
   type FoIdea, type FoPlay, type OptionChain,
   type Candle, type EventCheck, type Evidence, type ExpectationAccuracy, type MarketStatus, type NewsCheck, type NewsItem, type Quote,
   type RegimeResult, type SnapshotRow, type TradePlan, type Trade,
@@ -344,6 +346,382 @@ function fnoView(r: SnapshotRow, price: number, planStopPct?: number) {
   };
 }
 
+// ---- decision tools: top_buys, portfolio_review, trend_health -------------------------------------------------------
+
+const SIZE_ARG = { type: 'string', enum: ['any', 'large', 'mid', 'small'], default: 'any' } as const;
+const rs = (x: number | null | undefined) => (x == null ? 'n/a' : `Rs ${x.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`);
+
+/** Health block shared by trend_health and portfolio_review. */
+function healthView(h: Health, price: number) {
+  return {
+    level: h.level,
+    label: HEALTH_LABEL[h.level],
+    reasons: h.reasons,
+    kijun: r2(h.kijun),
+    pct_above_kijun: h.kijun ? r2((price / h.kijun - 1) * 100) : null,
+    score_now: h.score,
+    score_at_last_close: h.closeScore,
+  };
+}
+
+/** One-line reason for a top_buys row, every number from the row itself. */
+function buyReason(v: View): string {
+  const parts = [
+    `score ${v.ichimoku_score}/7${v.confirmed_on_two_closes ? ' confirmed' : ''}`,
+    `${v.stage} stage`,
+    v.pct_above_kijun != null ? `${v.pct_above_kijun}% above Kijun` : null,
+    v.win_chance_pct != null ? `${v.win_chance_pct}% of ${v.win_chance_sample} past signals reached +5% before the stop` : null,
+    v.upside_pct != null ? `typical best gain +${v.upside_pct}%${v.upside_typically_within_sessions != null ? ` within ${v.upside_typically_within_sessions} sessions` : ''}` : null,
+    v.risk_to_stop_pct != null ? `${v.risk_to_stop_pct}% risk (reward:risk ${v.reward_to_risk ?? 'n/a'})` : null,
+    v.momentum_starting_now ? 'momentum starting today' : null,
+  ];
+  return `${v.symbol}: ${parts.filter(Boolean).join(', ')}.`;
+}
+
+const topBuys: ToolDef = {
+  name: 'top_buys',
+  title: 'Top buys now',
+  description:
+    'The clean "what to buy now" list, ranked by highest probability. Only stocks that are confirmed bullish on two closes, liquid (not poor liquidity, not an ETF/fund), score >= min_score (default 6, live during the session), not extended (0-6% above Kijun), trend health STRONG or OK, and reward:risk >= min_reward_to_risk (default 1). ' +
+    'Ranked by setup strength = win chance x reward:risk, then whole score, then relevance (core setupMetrics / bestSetupOrder / relevance, live prices from the shared quote feed). ' +
+    'Each row: price, entry zone (trade plan zone when the stock has one, else Kijun to the not-extended limit Kijun + 6%), do_not_buy_above, stop (core stopOf; trade-plan stop when a plan exists), target from the typical upside, risk %, reward:risk, win %, typical sessions + expected-by date, stage, size tier, trend health, plan verdict and a one-line reason. ' +
+    'Pair it with market_overview (regime) before buying. ' + FIELDS_NOTE,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      limit: { type: 'number', minimum: 1, maximum: 30, default: 10 },
+      size: SIZE_ARG,
+      min_score: { type: 'number', minimum: 0, maximum: 7, default: 6, description: 'Minimum Ichimoku score (whole points)' },
+      max_risk_pct: { type: 'number', exclusiveMinimum: 0, description: 'Only setups whose stop is at most this % below the price' },
+      min_reward_to_risk: { type: 'number', minimum: 0, default: 1, description: 'Typical upside / risk; 0 to turn off' },
+      fno_only: { type: 'boolean', default: false },
+    },
+    additionalProperties: false,
+  },
+  async run(ds, a) {
+    const s = await ds.snapshot();
+    const limit = Math.max(1, Math.min(30, Math.round(num(a.limit, 10))));
+    const sizeF = ['large', 'mid', 'small'].includes(str(a.size)) ? str(a.size).toUpperCase() : null;
+    const minScore = num(a.min_score, 6);
+    const maxRisk = optNum(a.max_risk_pct);
+    const minRr = num(a.min_reward_to_risk, 1);
+    const sizes = sizeTiers(s.rows);
+    const plans = new Map((s.plans ?? []).map((p) => [p.key, p]));
+    const pool = s.rows.filter((r) => r.conf === 1 && r.liq !== 'POOR' && !isFund(r) && (!bool(a.fno_only, false) || !!r.fo) && (!sizeF || sizes.get(r.key) === sizeF));
+    const ctx = await context(ds, pool.map((r) => r.key));
+    const excluded = { below_min_score: 0, extended_or_below_kijun: 0, weak_or_exit_health: 0, no_history: 0, reward_to_risk_too_low: 0, risk_too_high: 0 };
+    const picks: { v: View; h: Health; plan: TradePlan | undefined }[] = [];
+    for (const r of pool) {
+      const plan = plans.get(r.key);
+      const v = stockView(s, r, ctx, plan, ds);
+      if (v.ichimoku_score < minScore) { excluded.below_min_score++; continue; }
+      const k = v.pct_above_kijun;
+      if (k == null || k < 0 || k > EXTENDED_PCT) { excluded.extended_or_below_kijun++; continue; }
+      const h = healthOf(v._b);
+      if (h.level === 'WEAK' || h.level === 'EXIT') { excluded.weak_or_exit_health++; continue; }
+      if (v.reward_to_risk == null || v.win_chance_pct == null) { excluded.no_history++; continue; }
+      if (v.reward_to_risk < minRr) { excluded.reward_to_risk_too_low++; continue; }
+      if (maxRisk != null && (v.risk_to_stop_pct == null || v.risk_to_stop_pct > maxRisk)) { excluded.risk_too_high++; continue; }
+      picks.push({ v, h, plan });
+    }
+    const key = (x: { v: View }) => ({ score: x.v.score_points, m: x.v._m, rank: x.v.rank });
+    picks.sort((x, y) => (setupStrength(y.v._m) ?? -1) - (setupStrength(x.v._m) ?? -1) || bestSetupOrder(key(x), key(y)));
+    const regime = s.regime?.regime ?? null;
+    return {
+      as_of: isoIst(ctx.now),
+      market_status: ctx.market,
+      prices: ctx.quotes.size ? (ctx.stale ? 'last good quotes (provider refused fresh ones)' : 'live quotes') : `close of ${s.rows[0]?.date ?? istDate(s.asof)}`,
+      regime: s.regime ? { state: regime, score: `${s.regime.score}/${s.regime.maxScore}` } : null,
+      regime_warning: regime === 'RISK_OFF' ? 'Market regime is risk-off: historically a poor time for new longs. Treat this list as a watchlist or size down.' : null,
+      rule: `confirmed bullish, liquid, score >= ${minScore}, 0-${EXTENDED_PCT}% above Kijun, health STRONG/OK, reward:risk >= ${minRr}${maxRisk != null ? `, risk <= ${maxRisk}%` : ''}; ranked by win chance x reward:risk, then score, then relevance`,
+      candidates_checked: pool.length,
+      matching: picks.length,
+      excluded,
+      buys: picks.slice(0, limit).map(({ v, h, plan }, i) => {
+        const kijun = h.kijun;
+        const ceiling = plan ? plan.entry.ceiling : kijun != null ? r2(kijun * (1 + EXTENDED_PCT / 100)) : null;
+        const target = v.upside_pct != null && v.price > 0 ? r2(v.price * (1 + v.upside_pct / 100)) : null;
+        return {
+          position: i + 1,
+          symbol: v.symbol,
+          name: v.name,
+          price: v.price,
+          today_pct: v.today_pct,
+          price_is_live: v.price_is_live,
+          entry_zone: plan ? [plan.entry.zoneLow, plan.entry.zoneHigh] : kijun != null ? [r2(kijun), ceiling] : null,
+          entry_zone_source: plan ? `trade plan (${plan.entry.text})` : 'Kijun to Kijun + 6% (the scanner\'s not-extended limit); nearer Kijun = smaller risk',
+          do_not_buy_above: ceiling,
+          stop_price: v.stop_price,
+          stop_method: v.stop_method,
+          risk_to_stop_pct: v.risk_to_stop_pct,
+          target_price: target,
+          target_basis: 'price x (1 + typical upside): the average best gain after past signals, not a promise',
+          upside_pct: v.upside_pct,
+          reward_to_risk: v.reward_to_risk,
+          win_chance_pct: v.win_chance_pct,
+          win_chance_sample: v.win_chance_sample,
+          setup_strength: v.setup_strength,
+          typical_sessions: v.upside_typically_within_sessions,
+          expected_by_date: v.expected_by_date,
+          ichimoku_score: v.ichimoku_score,
+          score_is_live: v.score_is_live,
+          stage: v.stage,
+          momentum_starting_now: v.momentum_starting_now,
+          size: v.size,
+          has_fno: v.has_fno,
+          trend_health: h.level,
+          avg_traded_value_cr: v.avg_traded_value_cr,
+          relevance: v.rank,
+          trade_plan_verdict: v.trade_plan_verdict,
+          trade_plan_targets: plan ? { t1: plan.targets.t1, t2: plan.targets.t2 } : null,
+          reason: buyReason(v),
+          chart: `${ds.siteUrl}/stock/${encodeURIComponent(v._b.row.key)}`,
+        };
+      }),
+      how_to_read: 'setup_strength = reward_to_risk x win chance (0-1). Size each buy so a hit stop costs a fixed share of capital (e.g. 1%): shares = capital x 1% / (price - stop). Call analyze_stock on a pick for its gates, levels, events and news before buying.',
+      note: DISCLAIMER,
+    };
+  },
+};
+
+const trendHealth: ToolDef = {
+  name: 'trend_health',
+  title: 'Trend health',
+  description:
+    'Trend health of stocks you hold or watch, exactly as the web app\'s health column and personal alerts judge it (core healthOf): STRONG (score 6+, above cloud and Kijun), OK (holding), WEAK (score 4 or less, last close below Kijun, or price back inside the cloud today) or EXIT (last close below the cloud, bearish trend confirmed, or your stop hit), with reasons, the Kijun price (the natural trailing stop) and the score now vs at the last close. Optional stops per symbol.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      symbols: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 50 },
+      stops: { type: 'object', additionalProperties: { type: 'number' }, description: 'Optional { SYMBOL: stop_price } to check stop hits' },
+    },
+    required: ['symbols'],
+    additionalProperties: false,
+  },
+  async run(ds, a) {
+    const s = await ds.snapshot();
+    const syms = Array.isArray(a.symbols) ? a.symbols.map(String).slice(0, 50) : [];
+    const stops = (a.stops && typeof a.stops === 'object' ? a.stops : {}) as Record<string, unknown>;
+    const found = syms.map((x) => ({ x, r: findRow(s, x) }));
+    const rows = found.filter((f) => f.r).map((f) => f.r!);
+    const ctx = await context(ds, rows.map((r) => r.key));
+    const stopFor = (sym: string, input: string) => optNum(stops[sym] ?? stops[input] ?? stops[input.toUpperCase()]);
+    const out = found.filter((f) => f.r).map(({ x, r }) => {
+      const q = ctx.quotes.get(r!.key);
+      const b = toBoardRow(r!, q, undefined);
+      const pv = priceView(r!, q, { now: ctx.now, market: ctx.market, stale: ctx.stale });
+      const stop = stopFor(r!.sym, x);
+      const h = healthOf(b, { stop });
+      return {
+        symbol: r!.sym,
+        name: r!.name,
+        price: pv.price,
+        today_pct: r2(pv.todayPct),
+        as_of: isoIst(pv.ts),
+        price_is_live: pv.live,
+        ...healthView(h, b.ltp),
+        score_is_live: !!b.now,
+        cloud: (b.now?.cloud ?? r!.cloud).toLowerCase(),
+        your_stop: stop,
+        stage: STAGE_LABEL[liveStage(b).stage].toLowerCase(),
+      };
+    });
+    out.sort((x, y) => HEALTH_RANK[x.level] - HEALTH_RANK[y.level]);
+    return {
+      as_of: isoIst(ctx.now),
+      market_status: ctx.market,
+      stocks: out,
+      not_found: found.filter((f) => !f.r).map((f) => f.x),
+      levels: 'EXIT > WEAK > OK > STRONG in urgency; sorted most urgent first. The Kijun price is the natural trailing stop for a long.',
+      note: DISCLAIMER,
+    };
+  },
+};
+
+type ActionKind = PersonalKind | 'hold';
+const ACTION_ORDER: Record<ActionKind, number> = { stop: 0, exit: 1, weak: 2, target: 3, hold: 4, strong: 5, momentum: 6, day: 7 };
+
+interface HoldingIn { symbol: string; qty: number; avg_price: number; stop?: number | null; target?: number | null }
+interface TxnIn { date: string; symbol: string; side: string; qty: number; price: number; charges?: number | null; stop?: number | null; target?: number | null }
+
+const portfolioReview: ToolDef = {
+  name: 'portfolio_review',
+  title: 'Portfolio review',
+  description:
+    'Review the owner\'s portfolio with the same functions the web app\'s Portfolio and alerts use. Give holdings [{symbol, qty, avg_price, stop?, target?}] and/or raw transactions [{date YYYY-MM-DD, symbol, side buy|sell, qty, price, charges?, stop?, target?}] (average-cost rules, core holdingsOf). ' +
+    'For each open position: live price, P&L (Rs and %), today\'s P&L, weight in the portfolio, trend health (STRONG / OK / WEAK / EXIT with reasons), the ideal next step (core actionFor: stop hit, exit, weakening, target reached, strong, or hold), the Kijun trailing stop, the scanner\'s stop rule (core stopOf), a suggested stop (the highest of these below the price; never lower an existing stop), and the typical upside left. ' +
+    'Sorted with what needs action first. A portfolio summary (capital invested, value, unrealized and realized P&L, absolute return, XIRR when transactions span 30+ days; core summarize). Read-only: nothing is stored.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      holdings: {
+        type: 'array',
+        maxItems: 200,
+        items: { type: 'object', properties: { symbol: { type: 'string' }, qty: { type: 'number', exclusiveMinimum: 0 }, avg_price: { type: 'number', exclusiveMinimum: 0 }, stop: { type: 'number' }, target: { type: 'number' } }, required: ['symbol', 'qty', 'avg_price'] },
+      },
+      transactions: {
+        type: 'array',
+        maxItems: 2000,
+        items: {
+          type: 'object',
+          properties: { date: { type: 'string', description: 'YYYY-MM-DD' }, symbol: { type: 'string' }, side: { type: 'string', enum: ['buy', 'sell'] }, qty: { type: 'number', exclusiveMinimum: 0 }, price: { type: 'number', exclusiveMinimum: 0 }, charges: { type: 'number' }, stop: { type: 'number' }, target: { type: 'number' } },
+          required: ['date', 'symbol', 'side', 'qty', 'price'],
+        },
+      },
+    },
+    additionalProperties: false,
+  },
+  async run(ds, a) {
+    const hin = (Array.isArray(a.holdings) ? a.holdings : []) as HoldingIn[];
+    const tin = (Array.isArray(a.transactions) ? a.transactions : []) as TxnIn[];
+    if (!hin.length && !tin.length) return { error: 'Give holdings [{symbol, qty, avg_price}] or transactions [{date, symbol, side, qty, price}].' };
+    const s = await ds.snapshot();
+    const invalid: string[] = [];
+    const rowOf = new Map<string, SnapshotRow | undefined>();
+    const lookup = (sym: string) => {
+      const k = sym.trim().toUpperCase();
+      if (!rowOf.has(k)) rowOf.set(k, findRow(s, k));
+      return rowOf.get(k);
+    };
+    const now = Date.now();
+    const today = istDate(now);
+    // Transactions: the user's own, then one synthetic buy per direct holding (dated today: cost basis only, no XIRR).
+    const txns: Txn[] = [];
+    for (const t of tin) {
+      const side = str(t.side).toLowerCase().startsWith('s') ? 'sell' : str(t.side).toLowerCase().startsWith('b') ? 'buy' : null;
+      const qty = num(t.qty, NaN);
+      const price = num(t.price, NaN);
+      const date = str(t.date).slice(0, 10);
+      if (!side || !(qty > 0) || !(price > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !str(t.symbol).trim()) { invalid.push(`transaction ${JSON.stringify(t)}`); continue; }
+      const r = lookup(str(t.symbol));
+      txns.push({ book: 'real', key: r?.key ?? null, symbol: r?.sym ?? str(t.symbol).trim().toUpperCase(), name: r?.name ?? null, side, qty, price, date, charges: optNum(t.charges), stop: optNum(t.stop), target: optNum(t.target) });
+    }
+    const fromTxns = holdingsOf(txns, today);
+    const direct: Position[] = [];
+    for (const h of hin) {
+      const qty = num(h.qty, NaN);
+      const avg = num(h.avg_price, NaN);
+      if (!(qty > 0) || !(avg > 0) || !str(h.symbol).trim()) { invalid.push(`holding ${JSON.stringify(h)}`); continue; }
+      const r = lookup(str(h.symbol));
+      const sym = r?.sym ?? str(h.symbol).trim().toUpperCase();
+      direct.push({ book: 'real', key: r?.key ?? null, symbol: sym, name: r?.name ?? sym, qty, avg, invested: Math.round(qty * avg * 100) / 100, realized: 0, status: 'OPEN', openedOn: null, lastDate: today, target: optNum(h.target), stop: optNum(h.stop), boughtToday: { qty: 0, cost: 0 }, oversold: false, trades: 1 });
+      txns.push({ book: 'real', key: r?.key ?? null, symbol: sym, side: 'buy', qty, price: avg, date: today });
+    }
+    const positions = [...fromTxns, ...direct];
+    const rowFor = (p: Position) => (p.key ? s.rows.find((r) => r.key === p.key) : lookup(p.symbol));
+    const open = positions.filter((p) => p.status === 'OPEN');
+    const keys = [...new Set(open.map(rowFor).filter((r): r is SnapshotRow => !!r).map((r) => r.key))];
+    const ctx = await context(ds, keys);
+    const plans = new Map((s.plans ?? []).map((p) => [p.key, p]));
+    const boards = new Map<string, BoardRow>();
+    const pvs = new Map<string, ReturnType<typeof priceView>>();
+    for (const k of keys) {
+      const r = s.rows.find((x) => x.key === k)!;
+      boards.set(k, toBoardRow(r, ctx.quotes.get(k), undefined));
+      pvs.set(k, priceView(r, ctx.quotes.get(k), { now: ctx.now, market: ctx.market, stale: ctx.stale }));
+    }
+    const valued = valueHoldings(positions, (p) => {
+      const r = rowFor(p);
+      const pv = r ? pvs.get(r.key) : undefined;
+      return pv && pv.price > 0 ? { ltp: pv.price, prevClose: pv.prevClose } : null;
+    });
+    const summary = summarize(txns, valued, today);
+
+    const reviewed = valued.filter((p) => p.status === 'OPEN').map((p) => {
+      const r = rowFor(p);
+      const b = r ? boards.get(r.key) : undefined;
+      const base = {
+        symbol: p.symbol,
+        name: p.name,
+        qty: p.qty,
+        avg_price: r2(p.avg),
+        invested: p.invested,
+        price: p.ltp,
+        value: p.value,
+        pnl: p.unrealized,
+        pnl_pct: r2(p.unrealizedPct),
+        today_pnl: p.dayPnl,
+        today_pct: r2(p.dayPct),
+        weight_pct: r1(p.weight),
+        your_stop: p.stop,
+        your_target: p.target,
+      };
+      if (!r || !b) {
+        return { ...base, action_kind: 'unknown' as const, next_step: 'Not in today\'s scan (illiquid, renamed or a typo): check the symbol with search_stocks.', health: null, attention: 0, _order: 8, _w: p.weight ?? 0 };
+      }
+      const h = healthOf(b, { stop: p.stop });
+      const my: MyStock = { b, real: p, watched: true };
+      const stopHit = !!p.stop && b.ltp > 0 && b.ltp <= p.stop;
+      const targetHit = !!p.target && b.ltp >= p.target;
+      const kind: ActionKind = stopHit ? 'stop' : h.level === 'EXIT' ? 'exit' : h.level === 'WEAK' ? 'weak' : targetHit ? 'target' : h.level === 'STRONG' ? 'strong' : 'hold';
+      const trail = h.kijun != null && h.kijun < b.ltp ? r2(h.kijun) : null;
+      const rule = stopOf(r, b.ltp, plans.get(r.key)?.stopPct);
+      const below = [p.stop, trail, rule?.stop].filter((x): x is number => x != null && x > 0 && x < b.ltp);
+      const suggested = below.length ? Math.max(...below) : null;
+      const m = setupMetrics(r, { price: b.ltp });
+      const next = kind === 'hold'
+        ? `Hold: the trend is intact but not strong (${h.reasons.join('; ')}). Keep the stop at ${rs(suggested)}; do not add until the score is 6+ on a close.`
+        : actionFor(kind, my, h);
+      return {
+        ...base,
+        action_kind: kind,
+        next_step: next,
+        health: healthView(h, b.ltp),
+        score_is_live: !!b.now,
+        stage: STAGE_LABEL[liveStage(b).stage].toLowerCase(),
+        stop_kijun_trail: trail,
+        stop_kijun_trail_rule: 'Kijun now (live when available): the natural trailing stop; sell on a close below it',
+        stop_scanner_rule: rule?.stop ?? null,
+        stop_scanner_rule_method: rule?.method ?? null,
+        suggested_stop: suggested,
+        suggested_stop_pct_below_price: suggested != null ? r2(((b.ltp - suggested) / b.ltp) * 100) : null,
+        suggested_stop_rule: 'highest of your stop, the Kijun trail and the scanner stop that is still below the price (never lower an existing stop)',
+        typical_upside_pct: m.upside,
+        distance_to_your_target_pct: p.target ? r2((p.target / b.ltp - 1) * 100) : null,
+        attention: kind === 'hold' ? relevanceOf('day', my) : relevanceOf(kind, my),
+        chart: `${ds.siteUrl}/stock/${encodeURIComponent(r.key)}`,
+        _order: ACTION_ORDER[kind],
+        _w: p.weight ?? 0,
+      };
+    });
+    reviewed.sort((x, y) => x._order - y._order || y.attention - x.attention || y._w - x._w);
+    const byKind: Record<string, number> = {};
+    for (const x of reviewed) byKind[x.action_kind] = (byKind[x.action_kind] ?? 0) + 1;
+    const needs = reviewed.filter((x) => x._order <= ACTION_ORDER.target);
+    return {
+      as_of: isoIst(ctx.now),
+      market_status: ctx.market,
+      prices: ctx.quotes.size ? (ctx.stale ? 'last good quotes (provider refused fresh ones)' : 'live quotes') : `close of ${s.rows[0]?.date ?? istDate(s.asof)}`,
+      summary: {
+        capital_invested: summary.capitalInvested,
+        current_value: summary.currentValue,
+        open_cost: summary.openCost,
+        unrealized_pnl: summary.unrealized,
+        unrealized_pct: r2(summary.unrealizedPct),
+        realized_pnl: summary.realized,
+        absolute_return: summary.absoluteReturn,
+        absolute_return_pct: r2(summary.absoluteReturnPct),
+        today_pnl: summary.dayPnl,
+        today_pct: r2(summary.dayPct),
+        xirr_pct: r2(summary.xirr),
+        xirr_reason: summary.xirr != null ? null : tin.length ? 'needs 30+ days of dated transactions' : 'holdings without dates: give transactions for XIRR',
+        since: tin.length ? summary.since : null,
+        open_positions: summary.openCount,
+        exited_positions: summary.exitedCount,
+        unpriced_positions: summary.unpriced,
+        actions: byKind,
+        needs_action: needs.map((x) => `${x.symbol}: ${x.action_kind}`),
+      },
+      positions: reviewed.map(({ _order, _w, ...x }) => (void _order, void _w, x)),
+      exited: valued.filter((p) => p.status === 'EXITED').map((p) => ({ symbol: p.symbol, realized_pnl: p.realized, trades: p.trades, last_date: p.lastDate })),
+      invalid_rows: invalid,
+      oversold: valued.filter((p) => p.oversold).map((p) => `${p.symbol}: a sell was larger than the shares held; the extra was ignored`),
+      how_to_read: 'action_kind order: stop (your stop hit) > exit (trend broken) > weak > target (your target reached) > hold > strong. weight_pct is the share of current value. Health and next steps are the same text the web app alerts use.',
+      note: DISCLAIMER,
+    };
+  },
+};
+
 export const TOOLS: ToolDef[] = [
   {
     name: 'market_overview',
@@ -387,6 +765,7 @@ export const TOOLS: ToolDef[] = [
       };
     },
   },
+  topBuys,
   {
     name: 'find_setups',
     title: 'Find setups',
@@ -749,6 +1128,8 @@ export const TOOLS: ToolDef[] = [
       };
     },
   },
+  portfolioReview,
+  trendHealth,
   {
     name: 'fno_setups',
     title: 'F&O setups',
@@ -919,16 +1300,16 @@ export const PROMPTS = [
   {
     name: 'discuss_opportunities',
     title: 'Discuss investment opportunities',
-    description: 'Review today\'s market and the best Ichimoku setups together, then shortlist candidates with their risks.',
+    description: 'Review today\'s market, the top buys and (optionally) my portfolio together, then shortlist candidates with their risks.',
     arguments: [{ name: 'focus', description: 'Optional: a sector, a stock, a holding period or a risk budget to focus on', required: false }],
     text: (focus?: string) =>
       `You are my swing-trading research partner for Indian equities (NSE/BSE). Use the ichimoku tools for every number; never invent prices or statistics.\n\n` +
       `1. Call market_overview and summarise the market status, regime and what it means for new long positions.\n` +
-      `2. Call find_setups (view "best", then "fresh" and "pullback" if useful) and shortlist 3-5 candidates. For each, explain score, upside vs risk (reward_to_risk), win chance, how far it has already run since the signal, and liquidity. today_pct is signed: negative means down today.\n` +
-      `3. Call analyze_stock on the shortlist: walk through the Ichimoku structure, the trade plan's failing gates, the entry trigger, stop and targets, levels, events and news risk.\n` +
-      `4. For a position I already hold, call check_position with my entry, target and holding period.\n` +
-      `5. Be candid: the historical average result per trade across all signals is in market_overview; if it is negative, say so and treat these as watchlist ideas, not buys. Check as_of and price_is_live before quoting a price.\n` +
-      `6. End with a short table (symbol, entry trigger, stop, upside, reward:risk, win chance, plan status) and the questions I should answer before buying.\n\n` +
+      `2. Call top_buys for the clean "what to buy now" list (confirmed, liquid, not extended, ranked by win chance x reward:risk). If it is short or empty, say so, then look at find_setups (view "starting", "fresh" or "pullback") for watchlist ideas. Shortlist 3-5 and, for each, explain score, stage, upside vs risk (reward_to_risk), win chance, how far it has already run, liquidity and the one-line reason. today_pct is signed: negative means down today.\n` +
+      `3. Call analyze_stock on the shortlist: walk through the Ichimoku structure, the trade plan's failing gates, the entry zone, stop and target, levels, events and news risk.\n` +
+      `4. If I share my holdings or transactions, call portfolio_review first and lead with what needs action (stop hit, exit, weakening, target reached), with the suggested trailing stop for each. For one position with an entry, target and holding period, call check_position; for a quick health read of a list, trend_health.\n` +
+      `5. Be candid: the historical average result per trade across all signals is in market_overview; if it is negative or the regime is risk-off, say so and treat these as watchlist ideas, not buys. Check as_of and price_is_live before quoting a price.\n` +
+      `6. End with a short table (symbol, entry zone, stop, target, risk %, reward:risk, win chance, plan status) and the questions I should answer before buying.\n\n` +
       `This is decision support, not investment advice; I make every decision.` +
       (focus ? `\n\nFocus: ${focus}` : ''),
   },

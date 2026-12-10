@@ -82,6 +82,11 @@ Key verified Upstox facts: Analytics Token is read-only, 1 year, no static IP, e
 - **Desk**: tabs ⚡ Momentum starting (default), Best setups, Large caps, Fresh, with sortable headers.
 - **MCP**: `find_setups` (views all/starting/best/fresh/pullback/large/momentum, direction, size, sort_by/order), new `momentum_scan`, `explain_metrics`; `fno_setups` takes `play` + `direction` (old `side` still accepted) and `with_premium`; every stock row carries stage, momentum_starting_now, score_change_5d, size, has_fno, live rank.
 
+## MCP v3: decision tools and the connector icon (2026-12-10)
+
+- New tools: `top_buys` (confirmed, liquid, not extended, health STRONG/OK, R:R >= 1; ranked by win x R:R then `bestSetupOrder`; entry zone, stop, target, reason), `portfolio_review` (holdings or transactions through core `holdingsOf` / `valueHoldings` / `summarize`; per position `healthOf` + `actionFor` + Kijun trail / `stopOf`; action first), `trend_health`. `discuss_opportunities` and INSTRUCTIONS point at them. Tests in `packages/mcp/test` (fixture and consistency against the web functions).
+- Connector logo: `serverInfo` now has `icons` (absolute URLs from the request origin), `websiteUrl`, `description`; protocol `2025-11-25` accepted (older versions still negotiate). `apps/web/public/favicon.ico` (PNG-in-ICO, `npm run gen:favicon`). `GET /api/mcp` returns HTML/JSON with icon links (405 only for `Accept: text/event-stream`). **Unverified:** whether Claude's connector UI reads `serverInfo.icons` or a domain favicon service; if the cube stays after deploy, remove and re-add the connector (docs/MCP.md).
+
 ## Immediate next steps
 1. Owner pushes latest commits; Pages redeploys.
 2. Owner runs Actions > Daily snapshot. Verify the pipeline against real data. Things to confirm and fix from logs: does batch quote `live_ohlc` hold the final daily bar after close (top-up path), are Upstox candles already split-adjusted (log lines `SYMBOL: gaps ... applied= skipped=`), ingest returns ok, `/api/health` `snapshotAsOf` set.

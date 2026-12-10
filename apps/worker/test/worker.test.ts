@@ -258,6 +258,16 @@ describe('mcp endpoint', () => {
     expect(list.result.tools.length).toBeGreaterThan(4);
     const call = (await (await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'market_overview', arguments: {} } })).json()) as { result: { isError: boolean } };
     expect(call.result.isError).toBe(true); // no D1 bound in tests
-    expect((await req('/api/mcp')).status).toBe(405);
-  });
+    // GET: SSE stream requests get 405 (the server never pushes); browsers and connector UIs get the name and icons.
+    expect((await req('/api/mcp', { headers: { accept: 'text/event-stream' } })).status).toBe(405);
+    const json = await req('/api/mcp', { headers: { accept: 'application/json' } });
+    expect(json.status).toBe(200);
+    expect(json.headers.get('link')).toContain('<https://x.test/icon-192.png>; rel="icon"');
+    const info = (await json.json()) as { name: string; icons: { src: string }[] };
+    expect(info.name).toBe('ichimoku-scanner');
+    expect(info.icons.map((i) => i.src)).toContain('https://x.test/icon-512.png');
+    const html = await req('/api/mcp', { headers: { accept: 'text/html,application/xhtml+xml' } });
+    expect(html.status).toBe(200);
+    expect(html.headers.get('content-type')).toMatch(/text\/html/);
+    expect(await html.text()).toContain('<link rel="icon" href="https://x.test/icon-192.png" type="image/png" sizes="192x192">');  });
 });

@@ -4,7 +4,7 @@
  * Read-only and serves the same public data as /api/scanner/snapshot, so it needs no login.
  */
 import { Hono } from 'hono';
-import { handleBody, type DataSource, type Snapshot } from '@ichimoku/mcp';
+import { handleBody, serverInfoFor, type DataSource, type Snapshot } from '@ichimoku/mcp';
 import { completedBars, type Candle, type EventCheck, type NewsItem, type OptionChain, type Quote } from '@ichimoku/core';
 import type { AppEnv } from './env';
 import { allQuotes, expandAll, market } from './market';
@@ -19,12 +19,40 @@ const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
   'Access-Control-Allow-Headers': 'content-type, accept, authorization, mcp-session-id, mcp-protocol-version',
-  'Access-Control-Expose-Headers': 'mcp-session-id',
+  'Access-Control-Expose-Headers': 'mcp-session-id, link',
 };
 
 mcp.options('/', (c) => c.body(null, 204, CORS));
-// No server-initiated stream: this server never pushes, so GET (SSE) is not offered.
-mcp.get('/', (c) => c.json({ error: 'Use POST with JSON-RPC (MCP Streamable HTTP).', name: 'ichimoku-scanner' }, 405, { ...CORS, Allow: 'POST, OPTIONS' }));
+/**
+ * GET. An MCP client asking for the server-initiated SSE stream (Accept: text/event-stream) gets 405: this server
+ * never pushes, and the Streamable HTTP spec allows 405 for exactly that. Anything else (a browser, a connector UI or
+ * favicon service looking at the URL) gets a small page or JSON naming the server and its icons, so it shows the
+ * Ichimoku logo rather than the parent domain's.
+ */
+mcp.get('/', (c) => {
+  const origin = new URL(c.req.url).origin;
+  const info = serverInfoFor(origin);
+  const accept = c.req.header('accept') ?? '';
+  const link = info.icons.filter((i) => i.mimeType === 'image/png').map((i) => `<${i.src}>; rel="icon"; type="${i.mimeType}"; sizes="${i.sizes.join(' ')}"`).join(', ');
+  const headers = { ...CORS, Allow: 'GET, POST, OPTIONS', Link: link };
+  if (accept.includes('text/event-stream')) {
+    return c.json({ error: 'No server-initiated stream: use POST with JSON-RPC (MCP Streamable HTTP).', name: info.name }, 405, { ...headers, Allow: 'POST, OPTIONS' });
+  }
+  if (accept.includes('text/html')) {
+    const esc = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const icons = info.icons.map((i) => `<link rel="icon" href="${esc(i.src)}" type="${i.mimeType}" sizes="${i.sizes.join(' ')}">`).join('');
+    const html =
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+      `<title>${esc(info.title)} - MCP server</title>${icons}<link rel="shortcut icon" href="${esc(origin)}/favicon.ico">` +
+      `<link rel="apple-touch-icon" href="${esc(origin)}/apple-touch-icon.png"><meta property="og:image" content="${esc(origin)}/icon-512.png"></head>` +
+      `<body style="font-family:system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem;background:#0b0b0f;color:#e8e8ee">` +
+      `<p><img src="${esc(origin)}/icon-192.png" alt="" width="64" height="64"></p><h1>${esc(info.title)}</h1>` +
+      `<p>${esc(info.description)}</p><p>This is an MCP endpoint (Streamable HTTP, POST JSON-RPC). Add <code>${esc(origin)}/api/mcp</code> as a custom connector in Claude, ChatGPT or Cursor.</p>` +
+      `<p><a style="color:#9ecbff" href="${esc(origin)}">Open the web app</a></p></body></html>`;
+    return c.html(html, 200, headers);
+  }
+  return c.json({ name: info.name, title: info.title, version: info.version, description: info.description, websiteUrl: info.websiteUrl, icons: info.icons, transport: 'streamable-http', usage: 'POST JSON-RPC 2.0 messages to this URL' }, 200, headers);
+});
 
 mcp.post('/', async (c) => {
   const db = c.env.DB;

@@ -65,6 +65,18 @@ The row above, plus:
 
 pnl_pct, pnl_per_share, target_price, distance_to_target_pct, stop_price (yours, or the trade-plan rule), distance_to_stop_pct, sessions_held/remaining, `probability` (this stock from entry and from now: target before stop within the window, with sample; pooled set where the target matches +5/6/7%), `suggested_stops` (Kijun, swing low, 1 and 1.5 ATR, plan rule; % from entry and price), `realistic_target` (scanner upside vs your target, history percentiles), `exit_conditions` (close below Kijun, inside the cloud, bearish TK cross, chikou below price, events in the window), `events`, a factual `summary` and the not-investment-advice `note`.
 
+### `top_buys(limit = 10..30, size?, min_score = 6, max_risk_pct?, min_reward_to_risk = 1, fno_only?)`
+
+The clean "what to buy now" list: confirmed bullish on two closes, not poor liquidity, not an ETF/fund, live score >= `min_score`, 0-6% above Kijun, trend health STRONG or OK (`healthOf`), reward:risk >= `min_reward_to_risk`, risk <= `max_risk_pct`. Ranked by `setup_strength` (win x reward:risk), then `bestSetupOrder` (whole score, strength, rank). Each of `buys[]`: position, symbol, price, today_pct, `entry_zone` (trade plan zone, else Kijun to Kijun + 6%) with `entry_zone_source`, do_not_buy_above, stop_price / stop_method / risk_to_stop_pct (`stopOf`), `target_price` = price x (1 + upside), upside_pct, reward_to_risk, win_chance_pct + sample, setup_strength, typical_sessions, expected_by_date, ichimoku_score, stage, momentum_starting_now, size, has_fno, trend_health, relevance, trade_plan_verdict, trade_plan_targets, a one-line `reason`, chart. Top level: regime (+ `regime_warning` when risk-off), `excluded` counts per rule.
+
+### `trend_health(symbols[1..50], stops? {SYMBOL: price})`
+
+Per stock, as the web health column and personal alerts (`healthOf`): `level` STRONG / OK / WEAK / EXIT, `label`, `reasons`, `kijun` (live; the trailing stop), pct_above_kijun, score_now vs score_at_last_close, score_is_live, cloud, stage, your_stop. Most urgent first; `not_found` lists unknown symbols.
+
+### `portfolio_review(holdings? [{symbol, qty, avg_price, stop?, target?}], transactions? [{date, symbol, side, qty, price, charges?, stop?, target?}])`
+
+Transactions go through `holdingsOf` (average cost; sells book realized P&L), holdings are taken as given; both are priced with `valueHoldings` and summarised with `summarize`. `positions[]` (what needs action first: stop > exit > weak > target > hold > strong > unknown): qty, avg_price, invested, price, value, pnl, pnl_pct, today_pnl, weight_pct, your_stop/target, `action_kind`, `next_step` (core `actionFor`; `hold` has its own sentence), `health` (as `trend_health`), stage, stop_kijun_trail, stop_scanner_rule (`stopOf`), `suggested_stop` (highest of yours, Kijun and the scanner stop still below the price), typical_upside_pct, distance_to_your_target_pct, attention (`relevanceOf`), chart. `summary`: capital invested, current value, unrealized / realized P&L, absolute return, today, XIRR (30+ days of transactions), counts and `needs_action`. Also `exited`, `invalid_rows`, `oversold`. Nothing is stored.
+
 ### `fno_setups(side = long | short, limit, confirmed_only = true, max_risk_per_lot_rs?)`
 
 Stocks with NSE futures & options (about 218), as on the web **F&O** tab. Each row is the stock row above plus `fno`:

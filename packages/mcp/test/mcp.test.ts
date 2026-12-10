@@ -37,13 +37,25 @@ describe('mcp protocol', () => {
   it('initializes, lists tools and prompts, ignores notifications', async () => {
     const init = await handleRpc({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }, ds);
     expect((init!.result as { protocolVersion: string }).protocolVersion).toBe('2025-06-18');
+    // Icons (spec 2025-11-25) are absolute URLs on the site serving the MCP; older protocol versions still negotiate.
+    const info = (init!.result as { serverInfo: { name: string; icons: { src: string; mimeType: string; sizes: string[] }[]; websiteUrl: string } }).serverInfo;
+    expect(info.name).toBe('ichimoku-scanner');
+    expect(info.websiteUrl).toBe('https://example.test');
+    expect(info.icons.map((i) => i.src)).toContain('https://example.test/icon-192.png');
+    expect(info.icons.find((i) => i.src.endsWith('icon-192.png'))).toMatchObject({ mimeType: 'image/png', sizes: ['192x192'] });
+    const v = async (pv: string) => ((await handleRpc({ jsonrpc: '2.0', id: 9, method: 'initialize', params: { protocolVersion: pv } }, ds))!.result as { protocolVersion: string }).protocolVersion;
+    expect(await v('2025-11-25')).toBe('2025-11-25');
+    expect(await v('2024-11-05')).toBe('2024-11-05');
+    expect(await v('1999-01-01')).toBe('2025-11-25');
     expect(await handleRpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, ds)).toBeNull();
     const tools = await handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, ds);
-    expect((tools!.result as { tools: { name: string }[] }).tools.map((t) => t.name)).toEqual(['market_overview', 'find_setups', 'momentum_scan', 'explain_metrics', 'analyze_stock', 'check_position', 'fno_setups', 'compare_stocks', 'search_stocks', 'market_news']);
+    expect((tools!.result as { tools: { name: string }[] }).tools.map((t) => t.name)).toEqual(['market_overview', 'top_buys', 'find_setups', 'momentum_scan', 'explain_metrics', 'analyze_stock', 'check_position', 'portfolio_review', 'trend_health', 'fno_setups', 'compare_stocks', 'search_stocks', 'market_news']);
     const batch = await handleBody([{ jsonrpc: '2.0', id: 3, method: 'ping' }, { jsonrpc: '2.0', method: 'notifications/cancelled' }], ds);
     expect(batch).toEqual([{ jsonrpc: '2.0', id: 3, result: {} }]);
     const prompt = await handleRpc({ jsonrpc: '2.0', id: 4, method: 'prompts/get', params: { name: 'discuss_opportunities', arguments: { focus: 'banks' } } }, ds);
     expect(JSON.stringify(prompt)).toContain('Focus: banks');
+    expect(JSON.stringify(prompt)).toContain('top_buys');
+    expect(JSON.stringify(prompt)).toContain('portfolio_review');
     expect((await handleRpc({ jsonrpc: '2.0', id: 5, method: 'nope' }, ds))!.error!.code).toBe(-32601);
   });
 
@@ -75,5 +87,73 @@ describe('mcp protocol', () => {
     expect((r.regime as { state: string }).state).toBe('RISK_ON');
     expect(r.score_7_count).toBe(2);
     expect((r.trade_plans as { on_watch: number }).on_watch).toBe(1);
+  });
+
+  it('top_buys: confirmed, liquid, not extended, ranked by win x reward:risk with entry, stop, target and reason', async () => {
+    const r = await call('top_buys');
+    const buys = r.buys as { symbol: string; setup_strength: number; entry_zone: number[]; stop_price: number; stop_method: string; target_price: number; upside_pct: number; price: number; reason: string; trend_health: string; risk_to_stop_pct: number }[];
+    // GAMMA is extended, DELTA scores 5, BEAR is bearish.
+    expect(buys.map((b) => b.symbol)).toEqual(['ALPHA', 'BETA']);
+    expect(buys[0]!.setup_strength).toBeGreaterThan(buys[1]!.setup_strength);
+    expect(buys[0]!.entry_zone).toEqual([100, 102]); // the trade plan's zone
+    expect(buys[0]!.stop_method).toBe('trade_plan');
+    expect(buys[0]!.risk_to_stop_pct).toBe(3.9);
+    expect(buys[0]!.target_price).toBe(107); // 100 x (1 + 7%)
+    expect(buys[1]!.entry_zone[0]).toBeCloseTo(100 / 1.02, 2); // Kijun when there is no plan
+    expect(buys[0]!.reason).toMatch(/^ALPHA: score 7\/7 confirmed/);
+    expect(buys.every((b) => b.trend_health === 'STRONG')).toBe(true);
+    expect(((await call('top_buys', { max_risk_pct: 3 })).buys as { symbol: string }[]).map((b) => b.symbol)).toEqual(['BETA']);
+    expect(((await call('top_buys', { min_score: 7 })).buys as { symbol: string }[]).map((b) => b.symbol)).toEqual(['ALPHA']);
+    expect((await call('top_buys', { min_score: 5 })).excluded).toMatchObject({ extended_or_below_kijun: 1 });
+  });
+
+  it('trend_health: levels with reasons, most urgent first, stop hits and unknown symbols', async () => {
+    const r = await call('trend_health', { symbols: ['beta', 'bear', 'zzz', 'delta'], stops: { BETA: 101 } });
+    const st = r.stocks as { symbol: string; level: string; reasons: string[]; kijun: number; score_now: number; score_at_last_close: number }[];
+    expect(st.map((x) => [x.symbol, x.level])).toEqual([['BETA', 'EXIT'], ['BEAR', 'EXIT'], ['DELTA', 'OK']]);
+    expect(st[0]!.reasons[0]).toMatch(/stop/);
+    expect(st[1]!.reasons.join(' ')).toMatch(/bearish trend confirmed/);
+    expect(st[2]!.kijun).toBeCloseTo(100 / 1.02, 2);
+    expect(st[2]!.score_now).toBe(5);
+    expect(r.not_found).toEqual(['zzz']);
+  });
+
+  it('portfolio_review: holdings and transactions, P&L, health, next step, trailing stop, action first', async () => {
+    const r = await call('portfolio_review', {
+      holdings: [
+        { symbol: 'BETA', qty: 5, avg_price: 95 },
+        { symbol: 'ALPHA', qty: 10, avg_price: 90, stop: 101 },
+        { symbol: 'DELTA', qty: 2, avg_price: 100 },
+        { symbol: 'ZZZ', qty: 1, avg_price: 10 },
+      ],
+      transactions: [
+        { date: '2026-01-05', symbol: 'BEAR', side: 'buy', qty: 10, price: 120 },
+        { date: '2026-03-01', symbol: 'BEAR', side: 'sell', qty: 4, price: 110 },
+        { date: '2026-03-01', symbol: 'BEAR', side: 'hold', qty: 1, price: 1 },
+      ],
+    });
+    const pos = r.positions as { symbol: string; action_kind: string; next_step: string; pnl: number; pnl_pct: number; weight_pct: number; qty: number; avg_price: number; suggested_stop: number | null; stop_kijun_trail: number | null; health: { level: string } | null }[];
+    expect(pos.map((p) => [p.symbol, p.action_kind])).toEqual([['ALPHA', 'stop'], ['BEAR', 'exit'], ['DELTA', 'hold'], ['BETA', 'strong'], ['ZZZ', 'unknown']]);
+    const alpha = pos[0]!;
+    expect(alpha.pnl).toBe(100); // 10 x (100 - 90)
+    expect(alpha.pnl_pct).toBeCloseTo(11.11, 2);
+    expect(alpha.next_step).toMatch(/Exit as planned/);
+    const bear = pos[1]!;
+    expect([bear.qty, bear.avg_price, bear.pnl]).toEqual([6, 120, -120]);
+    expect(bear.next_step).toMatch(/Exit or cut size/);
+    const beta = pos[3]!;
+    expect(beta.next_step).toMatch(/^Hold\. Trail the stop up to Kijun/);
+    expect(beta.stop_kijun_trail).toBeCloseTo(100 / 1.02, 2);
+    expect(beta.suggested_stop).toBeCloseTo(100 / 1.02, 2); // Kijun trail is above the scanner stop
+    expect(pos[2]!.next_step).toMatch(/^Hold: the trend is intact/);
+    // Weights add up over priced positions: ALPHA 1000, BEAR 600, DELTA 200, BETA 500 of 2300.
+    expect(alpha.weight_pct).toBeCloseTo((1000 / 2300) * 100, 1);
+    const sum = r.summary as { realized_pnl: number; current_value: number; unpriced_positions: number; needs_action: string[]; exited_positions: number };
+    expect(sum.realized_pnl).toBe(-40); // 4 x (110 - 120)
+    expect(sum.current_value).toBe(2310); // the unpriced ZZZ counts at cost
+    expect(sum.unpriced_positions).toBe(1);
+    expect(sum.needs_action).toEqual(['ALPHA: stop', 'BEAR: exit']);
+    expect((r.invalid_rows as string[]).length).toBe(1);
+    expect((await call('portfolio_review', {})).error).toMatch(/holdings/);
   });
 });

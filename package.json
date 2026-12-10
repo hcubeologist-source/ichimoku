@@ -13,6 +13,7 @@
     "build": "npm run build -w apps/web && node tools/build-pages-worker.mjs",
     "build:mcp": "node tools/build-mcp.mjs",
     "mcp": "node packages/mcp/dist/ichimoku-mcp.mjs",
+    "gen:favicon": "node tools/gen-favicon.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "eslint .",
     "test": "npm run test --workspaces --if-present",
