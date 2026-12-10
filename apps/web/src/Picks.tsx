@@ -5,7 +5,7 @@
  */
 import { useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { EXTENDED_PCT, TIER_LABEL, displayScore, sizeTiers, todaysPicks, type Pick, type PickTier, type Size } from '@ichimoku/core';
+import { EXTENDED_PCT, displayScore, sizeTiers, todaysPicks, type Pick, type PickTier, type Size } from '@ichimoku/core';
 import { useBoard } from './board';
 import { Star } from './components';
 import { useSnapshot } from './data';
@@ -32,46 +32,30 @@ const TABS: Record<PickTier, { label: string; hint: string }> = {
   ALMOST: { label: 'Almost', hint: 'A confirmed trend that fails exactly one Buy now rule. The reason is shown on each stock, so you know what to wait for.' },
 };
 
-function Metric({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
-  return <div className="min-w-0"><div className="text-[10px] font-semibold uppercase tracking-wide text-muted">{label}</div><div className={cx('num text-[15px] font-semibold', className)}>{children}</div></div>;
-}
-
-/** Phone layout: one readable card per stock, nothing scrolls sideways. */
-function PickCard({ p, held, canTrade, onTrade }: { p: Pick; held: boolean; canTrade: boolean; onTrade: (book: 'real' | 'paper') => void }) {
+/** Phone layout: one compact two-line row per stock. Everything else (plan, why, trade buttons) is on the stock page. */
+function PickRow({ p, held }: { p: Pick; held: boolean }) {
   const r = p.b.row;
   return (
-    <li className="px-4 py-3.5">
-      <div className="flex items-start gap-2.5">
-        <Star row={r} price={p.b.ltp} className="mt-0.5" />
-        <Link to="/stock/$key" params={{ key: r.key }} className="min-w-0 flex-1">
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="text-base font-semibold">{r.sym}</span>
-            {held && <Chip tone="accent">Held</Chip>}
-            <Chip tone={p.tier === 'BUY' ? 'bull' : p.tier === 'EARLY' ? 'accent' : 'warn'}>{TIER_LABEL[p.tier]}</Chip>
+    <li className="flex items-center gap-1 pl-2 pr-4">
+      <Star row={r} price={p.b.ltp} />
+      <Link to="/stock/$key" params={{ key: r.key }} className="flex min-w-0 flex-1 items-center justify-between gap-3 py-3">
+        <span className="min-w-0">
+          <span className="flex items-center gap-1.5">
+            <span className="truncate text-[15px] font-semibold">{r.sym}</span>
+            {held && <span className="size-1.5 shrink-0 rounded-full bg-accent" title="Held" />}
           </span>
-          <span className="block truncate text-xs text-muted">{r.name}</span>
-        </Link>
-        <div className="shrink-0 text-right">
-          <div className="num text-base font-semibold">{rupees(p.b.ltp)}</div>
-          <div className={cx('num text-xs font-semibold', tone(p.b.dayPct))}>{pct(p.b.dayPct)}</div>
-        </div>
-      </div>
-      <div className="mt-3 grid grid-cols-4 gap-2 rounded-lg bg-surface2/60 px-3 py-2.5">
-        <Metric label="Score">{displayScore(p.b.score)}<span className="text-xs font-normal text-muted">/7</span></Metric>
-        <Metric label="Win">{p.m.win != null ? `${Math.round(p.m.win * 100)}%` : '—'}</Metric>
-        <Metric label="Upside" className="text-bull">{p.m.upside != null ? pct(p.m.upside, 1) : '—'}</Metric>
-        <Metric label="Risk" className="text-bear">{p.m.risk != null ? `${p.m.risk.toFixed(1)}%` : '—'}</Metric>
-      </div>
-      <p className="mt-2 text-xs leading-relaxed text-muted">{p.blocker ? <>Waiting for: <b className="font-medium text-fg">{p.blocker}</b></> : p.why}</p>
-      {p.tier === 'BUY' && p.kijun != null && (
-        <p className="num mt-1 text-xs text-muted">Buy up to <b className="font-semibold text-fg">{rupees(p.kijun * (1 + EXTENDED_PCT / 100))}</b> · Stop <b className="font-semibold text-fg">{p.stop != null ? rupees(p.stop) : '—'}</b> · R:R <b className="font-semibold text-fg">{p.m.rr?.toFixed(1)}</b></p>
-      )}
-      {canTrade && p.tier !== 'ALMOST' && (
-        <div className="mt-3 grid grid-cols-2 gap-2">
-          <Button variant="primary" onClick={() => onTrade('real')}>Buy</Button>
-          <Button onClick={() => onTrade('paper')}>Paper trade</Button>
-        </div>
-      )}
+          <span className="num block truncate text-xs text-muted">
+            {displayScore(p.b.score)}/7
+            {p.m.win != null && <> · win {Math.round(p.m.win * 100)}%</>}
+            {p.m.upside != null && <> · <span className="text-bull">{pct(p.m.upside, 1)}</span></>}
+            {p.m.risk != null && <> · <span className="text-bear">-{p.m.risk.toFixed(1)}%</span></>}
+          </span>
+        </span>
+        <span className="shrink-0 text-right">
+          <span className="num block text-[15px] font-semibold">{rupees(p.b.ltp)}</span>
+          <span className={cx('num block text-xs font-semibold', tone(p.b.dayPct))}>{pct(p.b.dayPct)}</span>
+        </span>
+      </Link>
     </li>
   );
 }
@@ -105,7 +89,7 @@ export function Picks() {
       <div className="flex flex-wrap items-start justify-between gap-3 px-4 pb-3 pt-4 sm:px-5">
         <div className="min-w-0">
           <h2 className="text-base font-semibold tracking-tight">Today&apos;s picks</h2>
-          <p className="mt-0.5 text-xs leading-relaxed text-muted">{TABS[tab].hint}</p>
+          <p className="mt-0.5 hidden text-xs leading-relaxed text-muted sm:block">{TABS[tab].hint}</p>
         </div>
         <Segmented<'all' | Size> label="Size" value={size} onChange={setSize} options={[{ k: 'all', label: 'All' }, { k: 'LARGE', label: 'Large' }, { k: 'MID', label: 'Mid' }, { k: 'SMALL', label: 'Small' }]} />
       </div>
@@ -131,7 +115,7 @@ export function Picks() {
               </div>
             </div>
             <ul className="divide-y divide-line/60">
-              {shown.map((p) => <PickCard key={p.b.row.key} p={p} held={held.has(p.b.row.key)} canTrade={!readOnly} onTrade={(book) => open(p, book)} />)}
+              {shown.map((p) => <PickRow key={p.b.row.key} p={p} held={held.has(p.b.row.key)} />)}
             </ul>
           </div>
 
@@ -182,7 +166,7 @@ export function Picks() {
           )}
         </>
       )}
-      <p className="flex flex-wrap items-center gap-x-1 border-t border-line px-4 py-2.5 text-[11px] leading-relaxed text-muted sm:px-5">
+      <p className="hidden flex-wrap items-center gap-x-1 border-t border-line px-4 py-2.5 sm:flex text-[11px] leading-relaxed text-muted sm:px-5">
         Win, Upside and Risk come from this stock&apos;s past signals (history, not a promise). Confirm the market regime and news before buying. <Info id="start" /> What &quot;starting&quot; means.
       </p>
       {trade && <TradeDialog book={trade.book} onClose={() => setTrade(null)} initial={{ stock: trade.stock, side: 'buy', target: trade.target ? Math.round(trade.target * 20) / 20 : null, stop: trade.stop ? Math.round(trade.stop * 20) / 20 : null }} />}

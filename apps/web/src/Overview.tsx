@@ -28,8 +28,8 @@ export function Overview() {
       <StatStrip cols={4}>
         <Stat label="Portfolio value" value={real.rows.length ? lakhCrore(rs.currentValue) : '—'} sub={real.rows.length ? <span className={tone(rs.absoluteReturn)}>{signed(rs.absoluteReturn)} ({pct(rs.absoluteReturnPct)}) all time</span> : <Link to="/portfolio" className="text-accent">Add your investments</Link>} />
         <Stat label="Portfolio today" value={<span className={tone(rs.dayPnl)}>{real.rows.length ? signed(rs.dayPnl) : '—'}</span>} sub={real.rows.length ? `${pct(rs.dayPct)} · ${rs.openCount} holdings` : 'No holdings yet'} />
-        <Stat label="Paper P&L" value={<span className={tone(ps.unrealized + ps.realized)}>{paper.rows.length ? signed(ps.unrealized + ps.realized) : '—'}</span>} sub={paper.rows.length ? `${ps.openCount} open · ${signed(ps.realized)} booked` : <Link to="/paper" className="text-accent">Start a paper trade</Link>} />
-        <Stat label="Unread alerts" value={<span className={critical ? 'text-bear' : undefined}>{unread.length}</span>} sub={<Link to="/alerts" className="text-accent">{critical ? `${critical} need action now` : 'Open alerts'}</Link>} />
+        <Stat className="hidden sm:block" label="Paper P&L" value={<span className={tone(ps.unrealized + ps.realized)}>{paper.rows.length ? signed(ps.unrealized + ps.realized) : '—'}</span>} sub={paper.rows.length ? `${ps.openCount} open · ${signed(ps.realized)} booked` : <Link to="/paper" className="text-accent">Start a paper trade</Link>} />
+        <Stat className="hidden sm:block" label="Unread alerts" value={<span className={critical ? 'text-bear' : undefined}>{unread.length}</span>} sub={<Link to="/alerts" className="text-accent">{critical ? `${critical} need action now` : 'Open alerts'}</Link>} />
       </StatStrip>
 
       <Picks />

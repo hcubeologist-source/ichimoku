@@ -178,11 +178,11 @@ export function Desk() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Dashboard</h1>
-          <p className="text-sm text-muted">
+          <p className="hidden text-sm text-muted sm:block">
             {sessionDate} · {market.known ? (market.open ? <span className="text-bull">market open</span> : 'market closed') : 'checking market…'} · {market.open ? <>Ichimoku scores <span className="text-bull">live</span> (provisional, confirmed at close) · last confirmed {signalDate}</> : universe.some((b) => b.now) ? <>Scores use today's finished session (provisional until the 17:00 daily update); last confirmed close {signalDate}</> : <>Ichimoku signals from the {signalDate} close</>}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="hidden flex-wrap items-center gap-2 sm:flex">
           {!d!.complete && <Chip tone="warn">Partial snapshot {d!.progress.done}/{d!.progress.total}</Chip>}
           <FreshnessBadge quote={newest} marketOpen={market.open} tokenValid={market.tokenValid} />
         </div>
@@ -208,17 +208,17 @@ export function Desk() {
             </details>
           ) : <p className="mt-1 text-sm text-muted">Appears after the first full snapshot.</p>}
         </Card>
-        <Card className="!p-4">
+        <Card className="hidden !p-4 sm:block">
           <div className="label">Up today</div>
           <div className="num mt-1 text-xl font-bold">{liveN ? `${upToday}/${liveN}` : '—'}</div>
           <div className="text-xs text-muted">of the top bullish setups, live</div>
         </Card>
-        <Card className="!p-4">
+        <Card className="hidden !p-4 sm:block">
           <div className="label">Strong bullish</div>
           <div className="num mt-1 text-xl font-bold text-bull">{strong}</div>
           <div className="text-xs text-muted">score 6-7 of {d!.rows.length.toLocaleString('en-IN')} scanned</div>
         </Card>
-        <Card className="col-span-2 !p-4 lg:col-span-1">
+        <Card className="col-span-2 hidden !p-4 sm:block lg:col-span-1">
           <div className="label">Above the cloud</div>
           <div className="num mt-1 text-xl font-bold">{above}%</div>
           <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-line"><div className="h-full rounded-full bg-bull" style={{ width: `${above}%` }} /></div>
@@ -228,7 +228,7 @@ export function Desk() {
       {/* watchlist + alerts */}
       <div className="grid items-start gap-4 md:grid-cols-2">
         <Watchlist rows={watch} />
-        <RecentAlerts />
+        <div className="hidden md:block"><RecentAlerts /></div>
       </div>
 
       {/* trade setups */}
