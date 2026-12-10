@@ -144,3 +144,38 @@ describe('parseAmount with a mangled rupee sign', () => {
     expect(parseAmount('? 322.96')).toBe(322.96);
   });
 });
+
+describe('summary matches the sheet (same-day trades in row order)', () => {
+  const csv = `Date,Stock Name,Symbol,Action,Quantity,Price
+21-Sep-26,"National Stock Exchange of India",BOM:544937,Buy,8,1785.00
+28-Oct-26,"Jio Platforms",NSE:JPL,Buy,12,1350.30
+08-Dec-26,"Dr. Reddy's Laboratories",NSE:DRREDDY,Buy,5,1408.68
+08-Dec-26,"Infosys",NSE:INFY,Buy,5,1212.90
+09-Dec-26,"Jio Platforms",NSE:JPL,Sell,12,1395.00
+09-Dec-26,"Borosil",NSE:BOROLTD,Buy,30,322.96
+09-Dec-26,"Trident",NSE:TRIDENT,Buy,400,25.27
+09-Dec-26,"Standard Engineering Technology",NSE:SETL,Buy,25,398.00
+10-Dec-26,"National Stock Exchange of India",BOM:544937,Sell,8,2411.75
+10-Dec-26,"Ghcl",NSE:GHCL,Buy,20,446.27
+10-Dec-26,"Ather Energy",NSE:ATHERENERG,Buy,4,2025.70
+10-Dec-26,"Infosys",NSE:INFY,Sell,5,1228.10
+10-Dec-26,"Trident",NSE:TRIDENT,Sell,400,27.25
+10-Dec-26,"Gujarat Pipavav Port",NSE:GPPL,Buy,35,170.91
+10-Dec-26,"Borosil",NSE:BOROLTD,Sell,30,317.00
+10-Dec-26,"Rainbow Childrens Medicare",NSE:RAINBOW,Buy,30,1369.95
+10-Dec-26,"Rainbow Childrens Medicare",NSE:RAINBOW,Sell,30,1339.64
+10-Dec-26,"Ghcl",NSE:GHCL,Sell,20,476.87
+10-Dec-26,"Dr. Reddy's Laboratories",NSE:DRREDDY,Sell,5,1420.00
+10-Dec-26,"Apollo Tyres",NSE:APOLLOTYRE,Buy,25,438.75
+10-Dec-26,"Fiem Industries",NSE:FIEMIND,Buy,5,2144.70`;
+  it('peak money, cash from sales and absolute return follow row order', () => {
+    const txns: Txn[] = parseTxnCsv(csv).rows.map((r, i) => ({ book: 'real', key: null, symbol: r.symbol, name: r.name, side: r.side!, qty: r.qty!, price: r.price!, date: r.date!, createdAt: i }));
+    const px: Record<string, number> = { 'NSE:APOLLOTYRE': 435, 'NSE:ATHERENERG': 2035, 'NSE:FIEMIND': 2130.1, 'NSE:GPPL': 170.01, 'NSE:SETL': 406.1 };
+    const valued = valueHoldings(holdingsOf(txns, '2026-12-10'), (h) => ({ ltp: px[h.symbol] ?? 0, prevClose: null }));
+    const s = summarize(txns, valued, '2026-12-10');
+    expect(s.capitalInvested).toBeCloseTo(74862.35, 2);
+    expect(s.cashFromSales).toBeCloseTo(35134.35, 2);
+    expect(s.realized).toBeCloseTo(5998.9, 1);
+    expect(s.absoluteReturn).toBeCloseTo(s.currentValue - 39728, 1);
+  });
+});

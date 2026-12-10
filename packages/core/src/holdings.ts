@@ -56,7 +56,8 @@ export interface Position {
   trades: number;
 }
 
-const order = (a: Txn, b: Txn) => a.date.localeCompare(b.date) || String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')) || (a.side === b.side ? 0 : a.side === 'buy' ? -1 : 1);
+const stamp = (t: Txn) => (typeof t.createdAt === 'number' ? t.createdAt : t.createdAt ? Date.parse(t.createdAt) : 0) || 0;
+const order = (a: Txn, b: Txn) => a.date.localeCompare(b.date) || stamp(a) - stamp(b); // ties keep input order, like the sheet's row order
 const idOf = (t: Pick<Txn, 'book' | 'key' | 'symbol'>) => `${t.book}:${t.key ?? t.symbol.toUpperCase()}`;
 const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 
@@ -162,7 +163,7 @@ export interface PortfolioSummary {
   cashFromSales: number;
   dayPnl: number;
   dayPct: number | null;
-  /** XIRR per year, %; null when it cannot be solved or the history is shorter than 30 days. */
+  /** XIRR per year, %; null when it cannot be solved. */
   xirr: number | null;
   since: string | null;
   days: number;
@@ -182,7 +183,7 @@ export function xirr(flows: readonly { date: string; amount: number }[]): number
   const ys = flows.map((f) => ({ y: (toTime(f.date) - t0) / (365 * dayMs), a: f.amount }));
   const npv = (r: number) => ys.reduce((s, f) => s + f.a / (1 + r) ** f.y, 0);
   let lo = -0.9999;
-  let hi = 100;
+  let hi = 1000;
   if (npv(lo) * npv(hi) > 0) return null;
   for (let i = 0; i < 200; i++) {
     const mid = (lo + hi) / 2;
@@ -194,6 +195,7 @@ export function xirr(flows: readonly { date: string; amount: number }[]): number
 }
 
 export function summarize(txns: readonly Txn[], valued: readonly ValuedPosition[], today: string): PortfolioSummary {
+  // The sheet sorts by date, then by row, so a sell written above a buy on the same day comes first.
   const sorted = [...txns].filter((t) => t.qty > 0 && t.price > 0).sort(order);
   let net = 0;
   let peak = 0;
@@ -210,11 +212,17 @@ export function summarize(txns: readonly Txn[], valued: readonly ValuedPosition[
   const unrealized = open.reduce((s, h) => s + (h.unrealized ?? 0), 0);
   const realized = valued.reduce((s, h) => s + h.realized, 0);
   const dayPnl = open.reduce((s, h) => s + (h.dayPnl ?? 0), 0);
-  const dayBase = currentValue - dayPnl;
+  // Sheet: base = value now + today's sale money (of stocks still held and priced) - today's P&L.
+  const pricedHeld = new Set(open.filter((h) => h.dayPnl != null).map((h) => idOf(h)));
+  const soldToday = sorted.filter((t) => t.side === 'sell' && t.date === today && pricedHeld.has(idOf(t))).reduce((s, t) => s + t.qty * t.price - Math.max(0, t.charges ?? 0), 0);
+  const dayBase = currentValue + soldToday - dayPnl;
   const since = sorted[0]?.date ?? null;
   const days = since ? Math.max(0, Math.round((toTime(today) - toTime(since)) / dayMs)) : 0;
-  if (currentValue > 0) flows.push({ date: today, amount: currentValue });
-  const abs = unrealized + realized;
+  const cashFromSales = Math.max(0, peak - net);
+  // Sheet: absolute return = current value + cash from sales - capital invested.
+  const abs = currentValue + cashFromSales - peak;
+  // Sheet: the closing flow is current value + cash from sales, dated today.
+  if (currentValue + cashFromSales > 0) flows.push({ date: today, amount: currentValue + cashFromSales });
   return {
     capitalInvested: round(peak),
     currentValue: round(currentValue),
@@ -224,10 +232,10 @@ export function summarize(txns: readonly Txn[], valued: readonly ValuedPosition[
     realized: round(realized),
     absoluteReturn: round(abs),
     absoluteReturnPct: peak ? (abs / peak) * 100 : null,
-    cashFromSales: round(Math.max(0, peak - net)),
+    cashFromSales: round(cashFromSales),
     dayPnl: round(dayPnl),
     dayPct: dayBase > 0 ? (dayPnl / dayBase) * 100 : null,
-    xirr: days >= 30 ? xirr(flows) : null,
+    xirr: xirr(flows),
     since,
     days,
     openCount: open.length,

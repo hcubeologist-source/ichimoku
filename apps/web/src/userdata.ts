@@ -59,7 +59,9 @@ export function useTradeMutations() {
     mutationFn: async (rows: NewTrade[]) => {
       if (!rows.length) return 0;
       for (let i = 0; i < rows.length; i += 500) {
-        const { error } = await sb.from('trades').insert(rows.slice(i, i + 500).map((r) => ({ ...r, user_id: owner })));
+        // One batch shares a timestamp, so stamp each row 1 ms apart: same-day trades keep the order they were entered or imported in.
+        const t0 = Date.now() + i;
+        const { error } = await sb.from('trades').insert(rows.slice(i, i + 500).map((r, j) => ({ ...r, user_id: owner, created_at: new Date(t0 + j).toISOString() })));
         if (error) throw error;
       }
       return rows.length;

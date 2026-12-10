@@ -704,7 +704,7 @@ const portfolioReview: ToolDef = {
         today_pnl: summary.dayPnl,
         today_pct: r2(summary.dayPct),
         xirr_pct: r2(summary.xirr),
-        xirr_reason: summary.xirr != null ? null : tin.length ? 'needs 30+ days of dated transactions' : 'holdings without dates: give transactions for XIRR',
+        xirr_reason: summary.xirr != null ? null : tin.length ? 'could not be solved from these transactions' : 'holdings without dates: give transactions for XIRR',
         since: tin.length ? summary.since : null,
         open_positions: summary.openCount,
         exited_positions: summary.exitedCount,
