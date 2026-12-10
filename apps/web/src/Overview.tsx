@@ -79,7 +79,7 @@ export function Overview() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-5">
             <div>
               <h2 className="text-[15px] font-semibold">Top buys now</h2>
-              <p className="text-xs text-muted">Confirmed trend, liquid, score 6+, not extended (0-{EXTENDED_PCT}% above Kijun), reward:risk 1+. Ranked by win rate x reward:risk.</p>
+              <p className="text-xs text-muted">Confirmed trend, liquid, score 6+, not extended (0-{EXTENDED_PCT}% above Kijun), reward:risk 1+. Ranked by win rate x reward:risk. This is the short list to act on; Momentum starting (below) is an earlier, looser screen of trends just turning up.</p>
             </div>
             <div className="flex gap-1 rounded-lg border border-line p-0.5 text-xs" role="group" aria-label="Size">
               {(['all', 'LARGE', 'MID', 'SMALL'] as const).map((s) => (

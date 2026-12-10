@@ -15,12 +15,6 @@ import { Overview } from './Overview';
 import { useUI } from './store';
 import { Card, Chip, Empty, Skeleton, cx } from './ui';
 
-const INDICES = [
-  { key: 'NSE_INDEX|Nifty 50', label: 'NIFTY 50' },
-  { key: 'NSE_INDEX|Nifty Bank', label: 'BANK NIFTY' },
-  { key: 'NSE_INDEX|Nifty 500', label: 'NIFTY 500' },
-  { key: 'NSE_INDEX|India VIX', label: 'INDIA VIX' },
-];
 const REGIME = {
   RISK_ON: { label: 'Risk-on', tone: 'bull', text: 'Conditions favour new long swing trades.' },
   NEUTRAL: { label: 'Neutral', tone: 'warn', text: 'Mixed picture: be selective, keep size modest.' },
@@ -62,77 +56,6 @@ function Score({ score: points, close: closePoints, live }: { score: number; clo
         ))}
       </span>
     </span>
-  );
-}
-
-/* ───────────────────────── market strip ───────────────────────── */
-
-/** Flashes green/red briefly whenever the value changes, so live ticks are visible even on a flat day. */
-function useFlash(v: number | undefined) {
-  const prev = useRef(v);
-  const [cls, setCls] = useState('');
-  useEffect(() => {
-    if (v == null || prev.current == null || v === prev.current) {
-      prev.current = v;
-      return;
-    }
-    setCls(v > prev.current ? 'tick-up' : 'tick-down');
-    prev.current = v;
-    const t = setTimeout(() => setCls(''), 700);
-    return () => clearTimeout(t);
-  }, [v]);
-  return cls;
-}
-
-function IndexTile({ label, x, vix, error }: { label: string; x?: Quote; vix: boolean; error: string | null }) {
-  const flash = useFlash(x?.ltp);
-  const dir = x?.change == null ? 0 : vix ? -x.change : x.change;
-  const tc = dir > 0 ? 'text-bull' : dir < 0 ? 'text-bear' : 'text-muted';
-  // Where the price sits in today's range: makes intraday movement visible even when the % barely changes.
-  const range = x?.high != null && x.low != null && x.high > x.low ? (x.ltp - x.low) / (x.high - x.low) : null;
-  return (
-    <>
-      <div className="label">{label}</div>
-      {x ? (
-        <>
-          <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
-            <span className={cx('num rounded px-0.5 text-lg font-semibold transition-colors', flash)}>{px(x.ltp)}</span>
-            <span className={cx('num text-xs font-semibold', tc)}>
-              {x.change == null ? '—' : `${x.change > 0 ? '+' : x.change < 0 ? '−' : ''}${Math.abs(x.change).toFixed(2)} (${sp(x.changePct)})`}
-            </span>
-          </div>
-          {range != null && (
-            <div className="mt-1.5 flex items-center gap-1.5 text-[10px] text-muted" title={`Today's range ${px(x.low!)} – ${px(x.high!)}`}>
-              <span className="num">L</span>
-              <span className="relative h-1 flex-1 rounded-full bg-line">
-                <span className={cx('absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full', vix ? 'bg-warn' : 'bg-fg')} style={{ left: `${Math.round(range * 100)}%` }} />
-              </span>
-              <span className="num">H</span>
-            </div>
-          )}
-        </>
-      ) : error ? (
-        <div className="mt-1.5 text-xs text-muted">{error}</div>
-      ) : (
-        <Skeleton className="mt-1.5 h-6 w-28" />
-      )}
-    </>
-  );
-}
-
-function MarketStrip() {
-  const market = useMarket();
-  const q = useLiveQuotes(INDICES.map((i) => i.key), market.tokenValid);
-  const m = new Map<string, Quote>((q.data?.quotes ?? []).map((x) => [x.key, x]));
-  const error = q.isError && !q.data ? (q.error instanceof ApiError && q.error.code === 'token_invalid' ? 'Reconnect Upstox' : 'Waiting for data…') : null;
-  return (
-    <div className="grid grid-cols-2 overflow-hidden rounded-2xl border border-line bg-surface sm:grid-cols-4">
-      {INDICES.map((i, n) => (
-        <div key={i.key} className={cx('min-w-0 px-4 py-3', n % 2 === 1 && 'border-l border-line', n >= 2 && 'border-t border-line sm:border-t-0', n === 2 && 'sm:border-l')}>
-          <IndexTile label={i.label} x={m.get(i.key)} vix={i.label === 'INDIA VIX'} error={error} />
-        </div>
-      ))}
-    </div>
   );
 }
 
@@ -403,7 +326,6 @@ export function Desk() {
     if (code === 'no_snapshot')
       return (
         <div className="space-y-4">
-          <MarketStrip />
           <Empty title="No scanner data yet" action={<button className="min-h-11 rounded-xl border border-line px-4 text-sm font-semibold" onClick={() => snap.refetch()}>Check again</button>}>
             The daily snapshot has not been published. Run the "Daily snapshot" GitHub Action once.
           </Empty>
@@ -426,7 +348,7 @@ export function Desk() {
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Dashboard</h1>
           <p className="text-sm text-muted">
-            {sessionDate} · {market.known ? (market.open ? <span className="text-bull">market open</span> : 'market closed') : 'checking market…'} · {market.open ? <>Ichimoku scores <span className="text-bull">live</span> (provisional, confirmed at close) · last confirmed {signalDate}</> : <>Ichimoku signals from the {signalDate} close</>}
+            {sessionDate} · {market.known ? (market.open ? <span className="text-bull">market open</span> : 'market closed') : 'checking market…'} · {market.open ? <>Ichimoku scores <span className="text-bull">live</span> (provisional, confirmed at close) · last confirmed {signalDate}</> : universe.some((b) => b.now) ? <>Scores use today's finished session (provisional until the 17:00 daily update); last confirmed close {signalDate}</> : <>Ichimoku signals from the {signalDate} close</>}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -436,8 +358,6 @@ export function Desk() {
       </div>
 
       <Overview />
-
-      <MarketStrip />
 
       {/* regime + breadth */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -486,7 +406,7 @@ export function Desk() {
       {/* trade setups */}
       <section>
         <div className="mb-3 flex items-end justify-between gap-3">
-          <h2 className="text-base font-semibold tracking-tight">Trade setups</h2>
+          <div><h2 className="text-base font-semibold tracking-tight">Full trade plans</h2><p className="text-xs text-muted">Every stock that passes all entry gates (confirmed trend, trend filter, liquidity, risk, evidence). Stricter than Top buys, with entry, stop and targets.</p></div>
           {view && <span className="text-xs text-muted">{view.buys.length} buy setup{view.buys.length === 1 ? '' : 's'} · {view.watchN} on watch</span>}
         </div>
         {!view ? (

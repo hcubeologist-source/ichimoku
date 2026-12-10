@@ -23,13 +23,30 @@ async function registration(): Promise<ServiceWorkerRegistration | null> {
   return (await navigator.serviceWorker.getRegistration()) ?? null;
 }
 
+/** The server's VAPID public key: from the Worker when it is configured there, else the committed /vapid-public-key.txt. */
 async function publicKey(): Promise<string | null> {
   try {
     const r = await fetch('/api/push/key', { cache: 'no-store' });
-    return r.ok ? ((await r.json()) as { publicKey: string | null }).publicKey : null;
+    const k = r.ok ? ((await r.json()) as { publicKey: string | null }).publicKey : null;
+    if (k) return k;
+  } catch {
+    /* fall through to the static file */
+  }
+  try {
+    const r = await fetch('/vapid-public-key.txt', { cache: 'no-store' });
+    const t = r.ok ? (await r.text()).trim() : '';
+    return /^[A-Za-z0-9_-]{86,88}$/.test(t) ? t : null;
   } catch {
     return null;
   }
+}
+
+/** Show a notification on this device now, to prove delivery works. */
+export async function sendTestNotification(): Promise<boolean> {
+  const reg = (await registration()) ?? (await navigator.serviceWorker.ready.catch(() => null));
+  if (!reg || Notification.permission !== 'granted') return false;
+  await reg.showNotification('Test alert', { body: 'Notifications work on this device. Real alerts follow your settings.', tag: 'push-test', icon: '/icon-192.png' });
+  return true;
 }
 
 async function register(sub: PushSubscription): Promise<boolean> {

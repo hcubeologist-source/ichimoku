@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQueries } from '@tanstack/react-query';
-import { assessNews, chunk, effectiveVerdict, mergeNews, newsPulse, type NewsAssessment, type NewsItem } from '@ichimoku/core';
+import { assessNews, chunk, displayScore, toBoardRow, effectiveVerdict, mergeNews, newsPulse, type NewsAssessment, type NewsItem } from '@ichimoku/core';
 import { ApiError, ERROR_TEXT, api } from './api';
-import { useSnapshot } from './data';
+import { useQuoteMap, useSnapshot } from './data';
 import { BAND_LABEL, ago } from './format';
 import { useMyStocks } from './positions';
 import { VerdictChip } from './PlanCard';
@@ -78,6 +78,7 @@ function useNewsBatches(batches: string[][]) {
 
 export function News() {
   const snap = useSnapshot();
+  const quotes = useQuoteMap(!!snap.data);
   const watchlist = useUI((s) => s.watchlist);
   const userChecks = useUI((s) => s.settings.userChecksEvents);
   const myStocks = useMyStocks();
@@ -149,13 +150,14 @@ export function News() {
   const tagsFor = (n: Row) => {
     const r = rowOf.get(n.key);
     const v = verdictOf.get(n.key);
+    const sc = r ? toBoardRow(r, quotes.map.get(r.key), undefined).score : 0;
     return (
       <>
         {watchlist.includes(n.key) && <Chip tone="accent">Watchlist</Chip>}
         {paperKeys.has(n.key) && <Chip tone="accent">Holding</Chip>}
         {v && v !== 'NO_TRADE' && <VerdictChip v={v} />}
-        {r && <Chip title="Ichimoku band on the last close">{BAND_LABEL[r.band]} {r.score}/7</Chip>}
-        {r && n.a.impact !== 'NEUTRAL' && (r.score >= 4) === (n.a.impact === 'BULLISH') && r.score !== 0 && Math.abs(r.score) >= 4 && <Chip tone={n.a.impact === 'BULLISH' ? 'bull' : 'bear'} title="Headline direction agrees with the Ichimoku trend">Agrees with chart</Chip>}
+        {r && <Chip title="Ichimoku score now (live or today's finished session; same number as the Dashboard and Scanner)">{BAND_LABEL[r.band]} {displayScore(sc)}/7</Chip>}
+        {r && n.a.impact !== 'NEUTRAL' && (sc >= 4) === (n.a.impact === 'BULLISH') && Math.abs(sc) >= 4 && <Chip tone={n.a.impact === 'BULLISH' ? 'bull' : 'bear'} title="Headline direction agrees with the Ichimoku trend">Agrees with chart</Chip>}
       </>
     );
   };

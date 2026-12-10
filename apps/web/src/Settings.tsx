@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { askPermission, notifySupported } from './Notifications';
-import { disablePush, enablePush, pushState, type PushState } from './push';
+import { disablePush, enablePush, pushState, sendTestNotification, type PushState } from './push';
 import { api } from './api';
 import { UpstoxConnection } from './components';
 import { useLive } from './live';
@@ -176,7 +176,7 @@ const PUSH_TEXT: Record<PushState, string> = {
   off: 'Get notified on this phone or computer even when the app is closed.',
   denied: 'Notifications are blocked for this site. Allow them in the browser settings, then come back.',
   unsupported: 'Not available here. Use the deployed site in Chrome, Edge or Firefox; on iPhone, first add the app to the Home Screen (iOS 16.4+).',
-  not_configured: 'Not set up on the server yet (VAPID keys missing). See SETUP.md, "Push alerts".',
+  not_configured: 'The server cannot send yet (VAPID key missing). See SETUP.md, "Push alerts".',
 };
 
 function PushRow() {
@@ -191,6 +191,7 @@ function PushRow() {
         <div className="text-sm font-semibold">Alerts when the app is closed {state === 'on' && <Chip tone="bull">On</Chip>}</div>
         <div className="mt-0.5 text-xs text-muted">{state ? PUSH_TEXT[state] : 'Checking'}</div>
       </div>
+      {state === 'on' && <Button variant="ghost" onClick={() => void sendTestNotification()}>Send test</Button>}
       {(state === 'on' || state === 'off') && (
         <Button variant={state === 'on' ? 'ghost' : 'primary'} disabled={st === 'busy'} onClick={async () => { setSt('busy'); setSt(state === 'on' ? await disablePush() : await enablePush()); }}>
           {state === 'on' ? 'Turn off' : 'Turn on'}

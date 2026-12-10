@@ -1,14 +1,14 @@
 @import 'tailwindcss';
 
-/* Design tokens: graphite dark mode and a clean light mode. One colour each for gains, losses, warnings and actions. */
+/* Design tokens: true-black dark mode (neutral greys, no blue cast) and a clean light mode. One colour each for gains, losses, warnings and actions. */
 :root {
   color-scheme: dark;
-  --bg: #0b0d10;
-  --surface: #111418;
-  --surface2: #181c22;
-  --line: #242a32;
-  --fg: #e8ebef;
-  --muted: #8b95a4;
+  --bg: #000000;
+  --surface: #0a0a0a;
+  --surface2: #141414;
+  --line: #262626;
+  --fg: #ededed;
+  --muted: #8f8f8f;
   --bull: #18b27a;
   --bear: #e5484d;
   --warn: #e5a50a;

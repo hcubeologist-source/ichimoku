@@ -87,9 +87,9 @@ You can reset a password, rename someone, deactivate them, or use **View as** (r
 
 ## 5. Push alerts with the browser closed (optional, 5 minutes)
 
-1. On your computer, in the repo folder: `node tools/gen-vapid.mjs`. It prints `VAPID_PUBLIC_KEY=...` and `VAPID_PRIVATE_KEY=...`. Make them once; changing them later forces every device to turn alerts on again.
-2. Cloudflare Pages → Settings → Variables and secrets (Production): add `VAPID_PUBLIC_KEY` (plain text is fine; it is public). Redeploy.
-3. GitHub → Actions secrets: add `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` (the private key goes **only** here), and optionally `VAPID_SUBJECT` (an https URL or `mailto:` address push services can contact; defaults to `INGEST_URL`).
+1. The key pair is already made. The **public** key is committed as `apps/web/public/vapid-public-key.txt` (the site reads it from there, so Cloudflare needs no variable). The **private** key is in the git-ignored `.secrets/vapid.env` on the computer that made it; never commit it. To start over: `node tools/gen-vapid.mjs`, replace the public key file, update both GitHub secrets, and turn alerts on again on every device.
+2. GitHub → Settings → Secrets and variables → Actions: add `VAPID_PUBLIC_KEY` (same value as the file) and `VAPID_PRIVATE_KEY` (from `.secrets/vapid.env`), and optionally `VAPID_SUBJECT` (an https URL or `mailto:` address; defaults to `INGEST_URL`). Also needed: `SUPABASE_URL` and `SUPABASE_SECRET_KEY`.
+3. Optional: if you also set `VAPID_PUBLIC_KEY` on Cloudflare Pages, it must be the same value.
 4. On each phone/computer: open the site → Settings → **Alerts when the browser is closed** → Turn on, and allow notifications. On iPhone, first Share → Add to Home Screen and open it from there (iOS 16.4+).
 5. Test: Actions → **Push alerts** → Run workflow. It needs `SUPABASE_SECRET_KEY` (see Accounts). Every alert lands in each person's Alerts inbox; devices with push turned on also get a notification. Outside market hours it sends nothing on purpose.
 

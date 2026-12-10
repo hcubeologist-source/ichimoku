@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Outlet, createRootRoute, createRoute, createRouter, lazyRouteComponent, useNavigate, useRouterState } from '@tanstack/react-router';
 import { ModeBadge, ReconnectBanner } from './components';
+import { IndexStrip } from './IndexStrip';
 import { useMarket, useSnapshot } from './data';
 
 import { Login } from './Login';
@@ -177,7 +178,7 @@ function Shell() {
   useEffect(() => setDrawer(false), [path]);
   useEffect(() => {
     document.documentElement.classList.toggle('light', theme === 'light');
-    document.querySelector('meta[name=theme-color]')?.setAttribute('content', theme === 'light' ? '#f5f6f8' : '#0b0d10');
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', theme === 'light' ? '#f5f6f8' : '#000000');
   }, [theme]);
   if (!ready) return <div className="grid min-h-screen place-items-center"><Skeleton className="h-10 w-40" /></div>;
   if (!session) return <Login />;
@@ -197,7 +198,8 @@ function Shell() {
       </aside>
 
       <div className="flex min-w-0 flex-col pb-16 lg:pb-0">
-        <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-bg/90 px-3 backdrop-blur sm:px-5">
+        <div className="sticky top-0 z-30 bg-bg/90 backdrop-blur">
+        <header className="flex h-14 items-center gap-3 border-b border-line px-3 sm:px-5">
           <button type="button" onClick={() => setDrawer(true)} aria-label="Open menu" className="grid size-9 place-items-center rounded-lg text-muted hover:bg-surface2 lg:hidden">{Icons.menu}</button>
           <Link to="/" className="lg:hidden"><img src="/favicon.svg" alt="Ichimoku Desk" className="size-7 rounded-lg" /></Link>
           <GlobalSearch />
@@ -208,6 +210,8 @@ function Shell() {
             <UserMenu />
           </div>
         </header>
+        <IndexStrip />
+        </div>
         <ViewAsBanner />
         <ReconnectBanner />
         <main className="mx-auto w-full max-w-[1400px] flex-1 px-3 py-5 sm:px-6 sm:py-6"><Outlet /></main>
