@@ -69,6 +69,7 @@ export function errorResponse(c: Ctx, e: unknown) {
   if (e instanceof HttpError && e.status === 429) return c.json({ error: 'rate_limited', retryAfterSec: Math.max(15, Math.ceil((e.retryAfterMs ?? 0) / 1000)) }, 429);
   if (e instanceof TimeoutError) return c.json({ error: 'upstream_timeout' }, 504);
   if (e instanceof HttpError) return c.json({ error: 'upstream_error', status: e.status }, 502);
+  console.error('market internal error', e instanceof Error ? `${e.name}: ${e.message}` : String(e)); // visible in the Pages function logs
   return c.json({ error: 'internal' }, 500);
 }
 
