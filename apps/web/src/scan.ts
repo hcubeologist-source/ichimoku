@@ -94,9 +94,9 @@ export function baseFilter(x: ScanRow, f: ScanFilters, watch: ReadonlySet<string
 
 export const stageMatch = (x: ScanRow, s: StageFilter) => s === 'all' || x.stage === s;
 
-export type ScanSort = 'stock' | 'today' | 'score' | 'stage' | 'mom' | 'vol' | 'upside' | 'risk' | 'rr' | 'win' | 'rank';
+export type ScanSort = 'stock' | 'price' | 'today' | 'score' | 'stage' | 'mom' | 'vol' | 'upside' | 'risk' | 'rr' | 'win' | 'rank';
 export const SCAN_SORTS: Record<ScanSort, string> = {
-  rank: 'Rank', score: 'Score', stage: 'Stage (early first)', mom: 'Momentum 5d', vol: 'Volume', today: 'Today %', upside: 'Upside', risk: 'Risk', rr: 'Reward : risk', win: 'Win chance', stock: 'Most traded',
+  rank: 'Score (0-100)', score: 'Ichimoku score', stage: 'Stage (early first)', mom: 'Momentum 5d', vol: 'Volume', today: 'Today %', upside: 'Upside', risk: 'Risk', rr: 'Reward : risk', win: 'Win chance', stock: 'Most traded', price: 'Price',
 };
 
 /**
@@ -108,6 +108,7 @@ export function sortValue(x: ScanRow, k: ScanSort, trend: Trend): number | null 
   const s = trend === 'bear' ? -1 : 1;
   switch (k) {
     case 'stock': return x.r.turnoverCr;
+    case 'price': return x.b.ltp;
     case 'today': return x.today;
     case 'score': return s * x.score;
     case 'stage': return -(STAGE_ORDER[x.stage] * 100) + (x.stageLive ? 50 : 0) + (x.start?.strength ?? 0) - (x.r.age || 0) / 10;

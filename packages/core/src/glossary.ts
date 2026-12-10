@@ -18,8 +18,8 @@ export interface MetricInfo {
 export const GLOSSARY = {
   stock: {
     label: 'Stock',
-    what: 'Symbol, size tier and liquidity.',
-    how: 'Size: the 100 most traded NSE stocks (20-day average traded value) are Large, the next 150 Mid, the rest Small. It is the best proxy for market cap the data has; ETFs are left out of the ranks. Liquidity dot: ● Good above Rs 20 crore a day, ◐ Okay Rs 5-20 crore, ○ Poor below Rs 5 crore.',
+    what: 'Symbol, size (Large, Mid, Small) and liquidity. Hover a symbol for the company name.',
+    how: 'Size comes from NSE’s official index lists, refreshed after each half-yearly rebalance: Nifty 100 = Large, Nifty Midcap 150 = Mid, everything else Small (ETFs and funds are Small). Liquidity: a ◐ marks Okay (Rs 5-20 crore traded a day) and ○ marks Poor (below Rs 5 crore); no mark means Good.',
     use: 'Poor liquidity means wide spreads and slippage: the trade plans never allow it. Sorting this column orders by traded value.',
   },
   price: {
@@ -83,9 +83,9 @@ export const GLOSSARY = {
     use: 'Above 40% is good for this system. Combine with Reward: a 30% win rate needs a big reward to pay.',
   },
   rank: {
-    label: 'Rank',
-    what: 'Relevance 0-100: which stocks deserve attention first.',
-    how: 'Score (up to 30) + confirmed (15) + close to Kijun (up to 15) + size and liquidity (up to 15, large heavily traded names most) + relative volume (up to 10) + fresh setup (up to 10) + score rising fast (5) − extended (10). Poor liquidity −30. Bearish stocks score 0. Click a rank to see its parts.',
+    label: 'Score',
+    what: 'Overall setup score 0-100: which stocks deserve attention first. (Not the same as the Ichimoku 0-7 trend score, which is one part of it.)',
+    how: 'Ichimoku score (up to 30) + confirmed (15) + close to Kijun (up to 15) + size and liquidity (up to 15, large heavily traded names most) + relative volume (up to 10) + fresh setup (up to 10) + score rising fast (5) − extended (10). Poor liquidity −30. Bearish stocks get 0. Click a score to see its parts.',
     use: 'The default order. A good first pass; then sort by any column.',
   },
   since: {

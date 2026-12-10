@@ -391,7 +391,7 @@ export const TOOLS: ToolDef[] = [
     name: 'find_setups',
     title: 'Find setups',
     description:
-      'Scan every stock (about 1,300 NSE names) exactly as the web Scanner does, with live prices for all of them during market hours: price, prev_close, today_pct (signed), ichimoku_score (whole points, live), stage (starting/fresh/pullback/trending/building/extended, early first), momentum_starting_now (live early signal with reasons), score_change_5d, size (large/mid/small by traded value: top 100 / next 150 / rest), rvol, upside_pct + expected_by_date, risk_to_stop_pct + stop_price, reward_to_risk, win_chance_pct, rank (0-100, the default order). ' +
+      'Scan every stock (about 1,300 NSE names) exactly as the web Scanner does, with live prices for all of them during market hours: price, prev_close, today_pct (signed), ichimoku_score (whole points, live), stage (starting/fresh/pullback/trending/building/extended, early first), momentum_starting_now (live early signal with reasons), score_change_5d, size (large = Nifty 100, mid = Nifty Midcap 150, small = the rest), rvol, upside_pct + expected_by_date, risk_to_stop_pct + stop_price, reward_to_risk, win_chance_pct, rank (0-100, the default order). ' +
       'Views: "all" = every bullish stock; "starting" = trends forming now (earliest entries; live during market hours); "best" = score 6+, confirmed, not extended; "fresh" = confirmed in the last 5 sessions; "pullback" = older trend back within 2% of Kijun; "large" = the 100 most traded stocks; "momentum" = up most today on volume. ' +
       'Filter by size and direction, sort by any column (sort_by + order). Call explain_metrics for how each number is computed. ' + FIELDS_NOTE,
     inputSchema: {

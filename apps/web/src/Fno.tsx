@@ -14,7 +14,7 @@ import { useMarket, useQuoteMap, useSnapshot } from './data';
 import { ago, rupees } from './format';
 import { buildScan, type ScanRow, type SizeFilter } from './scan';
 import { StageBadge } from './Scanner';
-import { Chip, Info, MobileSort, Segmented, SortHead, sortBy, useSort } from './table';
+import { Chip, Info, MobileSort, Segmented, SortHead, sortBy, Tabs, useSort } from './table';
 import { cx } from './ui';
 
 type Dir = 'bull' | 'bear';
@@ -42,7 +42,7 @@ const PLAY_TEXT: Record<FoPlay, Record<Dir, string>> = {
 };
 
 type SortKey = 'fit' | 'stock' | 'today' | 'score' | 'stage' | 'move' | 'risk' | 'rr' | 'win' | 'cushion' | 'expiry' | 'lot';
-const SORT_LABEL: Record<SortKey, string> = { fit: 'Fit', score: 'Score', stage: 'Stage (early first)', move: 'Move', risk: 'Risk', rr: 'Reward : risk', win: 'Win chance', cushion: 'Cushion', expiry: 'Sessions to expiry', lot: 'Per lot', today: 'Today %', stock: 'Most traded' };
+const SORT_LABEL: Record<SortKey, string> = { fit: 'Fit', score: 'Ichimoku score', stage: 'Stage (early first)', move: 'Move', risk: 'Risk', rr: 'Reward : risk', win: 'Win chance', cushion: 'Cushion', expiry: 'Sessions to expiry', lot: 'Per lot', today: 'Today %', stock: 'Most traded' };
 const SORT_KEYS = Object.keys(SORT_LABEL) as SortKey[];
 const STAGE_RANK: Record<Stage, number> = { STARTING: 6, FRESH: 5, PULLBACK: 4, TRENDING: 3, BUILDING: 2, EXTENDED: 1, NONE: 0 };
 
@@ -64,10 +64,11 @@ function value(r: Row, k: SortKey): number | null {
   }
 }
 
-const GRIDS: Record<FoPlay, string> = {
-  buy: 'grid-cols-[1.5fr_1fr_0.7fr_1fr_1.25fr_0.95fr_0.85fr_0.55fr_0.55fr_0.55fr]',
-  sell: 'grid-cols-[1.5fr_1fr_0.7fr_1fr_1.25fr_0.9fr_0.9fr_0.7fr_0.55fr_0.55fr]',
-  futures: 'grid-cols-[1.5fr_1fr_0.7fr_1fr_0.95fr_0.85fr_0.55fr_0.55fr_1.15fr_0.55fr]',
+/** Fixed column widths (rem) so header and cells always line up; the stock column takes the rest. */
+const COLS: Record<FoPlay, string> = {
+  buy: 'minmax(5rem,1fr) 7.5rem 5.5rem 6rem 7.5rem 4.5rem 4rem 3.5rem 3.5rem 3.25rem',
+  sell: 'minmax(5rem,1fr) 7.5rem 5.5rem 6rem 7.5rem 5.25rem 5.5rem 3.5rem 3.25rem',
+  futures: 'minmax(5rem,1fr) 7.5rem 5.5rem 6rem 4rem 4.5rem 4rem 3.5rem 3.5rem 5.5rem 3.25rem',
 };
 
 function FitBadge({ i }: { i: FoIdea }) {
@@ -80,9 +81,9 @@ function FitBadge({ i }: { i: FoIdea }) {
 
 function IdeaCell({ i }: { i: FoIdea }) {
   return (
-    <span className="min-w-0">
-      <span className={cx('num block truncate font-semibold', i.action === 'SELL' ? 'text-warn' : 'text-accent')}>{i.label}</span>
-      <span className="block truncate text-[11px] text-muted" title={i.expiryNote ?? undefined}>{shortDate(i.expiry)}{i.expiryNote ? ' (next)' : ''} · {i.sessionsToExpiry} sessions</span>
+    <span className="min-w-0 truncate whitespace-nowrap" title={`${i.label}, expiry ${shortDate(i.expiry)} (${i.sessionsToExpiry} sessions)${i.expiryNote ? `: ${i.expiryNote}` : ''}`}>
+      <span className={cx('num font-semibold', i.action === 'SELL' ? 'text-warn' : 'text-accent')}>{i.strike ?? 'ATM'} {i.optionType}</span>
+      <span className="ml-1.5 text-xs text-muted">{shortDate(i.expiry)}{i.expiryNote ? '*' : ''}</span>
     </span>
   );
 }
@@ -92,69 +93,57 @@ function FoRow({ row, play, open, onToggle }: { row: Row; play: FoPlay; open: bo
   const r = x.r;
   const fall = i.dir < 0;
   const s = displayScore(x.score);
+  const conf = r.conf === i.dir;
   const cells = (
     <>
-      <span className="min-w-0">
-        <span className="flex items-center gap-1 truncate font-semibold">{r.sym}<span className="text-[10px] font-normal text-muted">{SIZE_LABEL[x.size]}</span></span>
-        <span className="block truncate text-[11px] text-muted">lot {i.lot.toLocaleString('en-IN')} · ₹{r.turnoverCr.toLocaleString('en-IN')} Cr/day</span>
+      <span className="flex min-w-0 items-center gap-1.5" title={`${r.name} · ${SIZE_LABEL[x.size]} cap · lot ${i.lot.toLocaleString('en-IN')} · ₹${r.turnoverCr.toLocaleString('en-IN')} Cr traded a day`}>
+        <span className="truncate font-semibold">{r.sym}</span>
       </span>
-      <span>
-        <span className="num block">{rupees(x.b.ltp)}</span>
-        <span className={cx('num block text-[11px]', tone(x.today))}>{sp(x.today, 2)}</span>
+      <span className="num whitespace-nowrap text-right">
+        {rupees(x.b.ltp)}<span className={cx('ml-1.5 text-xs', tone(x.today))}>{sp(x.today, 1)}</span>
       </span>
-      <span title={x.live ? `Live score ${s}, last close ${displayScore(x.closeScore)}` : `Score at the last close`}>
+      <span className="whitespace-nowrap text-right" title={`${x.live ? `Live score ${s}, last close ${displayScore(x.closeScore)}` : 'Score at the last close'}.${conf ? ' Confirmed on two closes (✓).' : ' Not confirmed yet.'}`}>
+        {conf && <span className="mr-1 text-[11px] text-muted">✓</span>}
         <span className={cx('num font-semibold', s < 0 ? 'text-bear' : 'text-bull')}>{s}</span><span className="text-muted">/7</span>
-        <span className="block text-[11px] text-muted">{r.conf === i.dir ? '✔ confirmed' : 'not confirmed'}</span>
       </span>
-      <span className="min-w-0"><StageBadge x={x} /><span className="block truncate text-[11px] text-muted">{r.age > 0 ? `${r.age}d old` : x.start?.reasons[0] ?? ''}</span></span>
-      {play !== 'futures' && <IdeaCell i={i} />}
+      <span className="min-w-0" title={`${x.stageWhy}${r.age > 0 ? ` Signal ${r.age} sessions old.` : ''}`}><StageBadge x={x} /></span>
+      {play !== 'futures' ? <IdeaCell i={i} /> : <span className="num text-right" title={i.expiryNote ?? undefined}>{shortDate(i.expiry)}</span>}
       {play === 'sell' ? (
         <>
-          <span title="Distance from the price to the sold strike">
-            <span className="num block font-semibold">{i.cushionPct != null ? `${i.cushionPct.toFixed(1)}%` : '—'}</span>
-            <span className={cx('num block text-[11px]', i.cushionAtr == null ? 'text-muted' : i.cushionAtr >= 2 ? 'text-bull' : i.cushionAtr < 1 ? 'text-bear' : 'text-muted')}>{i.cushionAtr != null ? `${i.cushionAtr.toFixed(1)} ATR` : ''}</span>
+          <span className="num whitespace-nowrap text-right" title={`Strike is ${i.cushionPct?.toFixed(1) ?? '—'}% from the price${i.cushionAtr != null ? `, ${i.cushionAtr.toFixed(1)} ATR` : ''}`}>
+            <span className="font-semibold">{i.cushionPct != null ? `${i.cushionPct.toFixed(1)}%` : '—'}</span>
           </span>
-          <span title="The trend's stop: if price closes beyond it, the view is wrong. The strike sits at or beyond it.">
-            <span className="num block">{rupees(i.stop)}</span>
-            <span className="num block text-[11px] text-muted">{i.risk != null ? `${i.risk.toFixed(1)}% away` : ''}</span>
-          </span>
-          <span className="num">{i.sessionsToExpiry}d</span>
+          <span className="num text-right" title={`The trend's stop: if price closes beyond it, the view is wrong${i.risk != null ? ` (${i.risk.toFixed(1)}% away)` : ''}. The strike sits at or beyond it.`}>{rupees(i.stop)}</span>
         </>
       ) : (
         <>
-          <span title={`Typical best ${fall ? 'fall' : 'gain'} after ${i.n} past signals (blended with all F&O stocks)`}>
-            <span className={cx('num block font-semibold', fall ? 'text-bear' : 'text-bull')}>{i.upside != null ? `${fall ? '−' : '+'}${i.upside.toFixed(1)}%` : '—'}</span>
-            <span className={cx('block text-[11px]', i.timeFit === 'tight' ? 'text-warn' : 'text-muted')}>{i.target != null ? `${rupees(i.target)} by ${shortDate(i.expectedBy)}` : ''}</span>
+          <span className={cx('num text-right font-semibold', fall ? 'text-bear' : 'text-bull')} title={`Typical best ${fall ? 'fall' : 'gain'} after ${i.n} past signals (blended with all F&O stocks)${i.target != null ? `: about ${rupees(i.target)} by ${shortDate(i.expectedBy)}` : ''}${i.timeFit === 'tight' ? '. Tight for this expiry.' : ''}`}>
+            {i.upside != null ? `${fall ? '−' : '+'}${i.upside.toFixed(1)}%` : '—'}{i.timeFit === 'tight' && <span className="text-warn">*</span>}
           </span>
-          <span title="Exit if the stock reaches this level">
-            <span className="num block text-bear">{i.risk != null ? `${i.risk.toFixed(1)}%` : '—'}</span>
-            <span className="num block text-[11px] text-muted">SL {rupees(i.stop)}</span>
-          </span>
-          <span className={cx('num', i.rr == null ? 'text-muted' : i.rr >= 2 ? 'font-semibold text-bull' : '')}>{i.rr != null ? `${i.rr.toFixed(1)}×` : '—'}</span>
+          <span className="num text-right text-bear" title={`Stop loss ${rupees(i.stop)}`}>{i.risk != null ? `${i.risk.toFixed(1)}%` : '—'}</span>
+          <span className={cx('num text-right', i.rr == null ? 'text-muted' : i.rr >= 2 ? 'font-semibold text-bull' : '')}>{i.rr != null ? `${i.rr.toFixed(1)}×` : '—'}</span>
         </>
       )}
-      <span className={cx('num', i.win == null ? 'text-muted' : i.win >= 0.4 ? 'font-semibold text-bull' : '')} title={`${i.n} past ${fall ? 'short' : 'long'} signals on this stock`}>{i.win != null ? `${Math.round(i.win * 100)}%` : '—'}</span>
+      <span className={cx('num text-right', i.win == null ? 'text-muted' : i.win >= 0.4 ? 'font-semibold text-bull' : '')} title={`${i.n} past ${fall ? 'short' : 'long'} signals on this stock`}>{i.win != null ? `${Math.round(i.win * 100)}%` : '—'}</span>
       {play === 'futures' && (
-        <span title="One lot at the current price: loss at the stop / typical gain. Margin is set by the exchange and your broker.">
-          <span className="num block">{inr(i.contractValue)}</span>
-          <span className="num block text-[11px]"><span className="text-bear">−{inr(i.riskPerLot)}</span> / <span className="text-bull">+{inr(i.rewardPerLot)}</span></span>
-        </span>
+        <span className="num text-right" title={`One lot at the current price. Loss at the stop −${inr(i.riskPerLot)}, typical gain +${inr(i.rewardPerLot)}. Margin is set by the exchange and your broker.`}>{inr(i.contractValue)}</span>
       )}
       <span className="flex justify-end"><FitBadge i={i} /></span>
     </>
   );
   return (
-    <li className="border-b border-line">
-      <div className="flex items-center gap-1 pr-1">
+    <li className="border-b border-line/70">
+      <div className="flex items-center gap-1 pr-1 hover:bg-surface/60">
         <Star row={r} price={x.q?.ltp} className="!size-10 shrink-0" />
-        <button type="button" onClick={onToggle} aria-expanded={open} className={cx('hidden min-w-0 flex-1 items-center gap-x-2 py-2 text-left text-sm sm:grid', GRIDS[play])}>{cells}</button>
-        <button type="button" onClick={onToggle} aria-expanded={open} className="min-w-0 flex-1 py-2 text-left sm:hidden">
-          <span className="flex items-center gap-1.5"><b>{r.sym}</b><StageBadge x={x} /><span className="ml-auto num text-sm">{rupees(x.b.ltp)}</span></span>
-          <span className="mt-0.5 flex items-center gap-2 text-xs"><span className={cx('num font-semibold', i.action === 'SELL' ? 'text-warn' : 'text-accent')}>{i.label}</span><span className="text-muted">{shortDate(i.expiry)}</span><span className="ml-auto"><FitBadge i={i} /></span></span>
-          <span className="mt-0.5 flex gap-2 text-xs text-muted">
+        <button type="button" onClick={onToggle} aria-expanded={open} className="hidden min-h-12 min-w-0 flex-1 items-center gap-x-2.5 text-left text-sm xl:grid" style={{ gridTemplateColumns: COLS[play] }}>{cells}</button>
+        <button type="button" onClick={onToggle} aria-expanded={open} className="min-w-0 flex-1 py-2 text-left xl:hidden">
+          <span className="flex items-center gap-2"><b className="shrink-0">{r.sym}</b><StageBadge x={x} /><span className="ml-auto num text-sm">{rupees(x.b.ltp)}</span><span className={cx('num w-14 text-right text-xs', tone(x.today))}>{sp(x.today, 1)}</span></span>
+          <span className="mt-1 flex items-center gap-3 overflow-hidden whitespace-nowrap text-xs text-muted">
+            <span className={cx('num font-semibold', i.action === 'SELL' ? 'text-warn' : 'text-accent')}>{i.label}</span>
+            <span>{shortDate(i.expiry)}</span>
             {play === 'sell' ? <span>Cushion <b className="num text-fg">{i.cushionPct?.toFixed(1) ?? '—'}%</b></span> : <span>Move <b className="num text-fg">{i.upside != null ? `${fall ? '−' : '+'}${i.upside.toFixed(1)}%` : '—'}</b></span>}
-            <span>SL <b className="num text-fg">{rupees(i.stop)}</b></span>
-            <span>Win <b className="num text-fg">{i.win != null ? `${Math.round(i.win * 100)}%` : '—'}</b></span>
+            <span className="hidden sm:inline">Win <b className="num text-fg">{i.win != null ? `${Math.round(i.win * 100)}%` : '—'}</b></span>
+            <span className="ml-auto"><FitBadge i={i} /></span>
           </span>
         </button>
         <span aria-hidden className={cx('w-4 shrink-0 text-center text-xs text-muted transition-transform', open && 'rotate-90')}>›</span>
@@ -276,7 +265,7 @@ export function Fno() {
   const total = d.rows.filter((r) => r.fo).length;
   const choose = (p: FoPlay) => { setPlay(p); localStorage.setItem('fno:play', p); setOpen(null); };
   const chooseDir = (v: Dir) => { setDir(v); localStorage.setItem('fno:dir', v); setOpen(null); };
-  const H = (k: SortKey, label: string, info?: Parameters<typeof SortHead>[0]['info'], align?: 'right') => <SortHead k={k} sort={sort} onSort={toggle} info={info} align={align}>{label}</SortHead>;
+  const H = (k: SortKey, label: string, info?: Parameters<typeof SortHead>[0]['info'], align: 'left' | 'right' = 'right') => <SortHead k={k} sort={sort} onSort={toggle} info={info} align={align}>{label}</SortHead>;
   const fall = dir === 'bear';
   const stages: StageF[] = play === 'sell' ? ['all', 'FRESH', 'PULLBACK', 'TRENDING', 'EXTENDED'] : ['all', 'early', 'STARTING', 'FRESH', 'PULLBACK', 'TRENDING'];
 
@@ -303,35 +292,36 @@ export function Fno() {
             <p className="text-sm text-muted">{PLAY_TEXT[play][dir]}</p>
           </div>
 
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            {stages.map((s) => (
-              <Chip key={s} on={stage === s} onClick={() => setStage(s)} count={counts[s] ?? 0}>
-                {s === 'all' ? 'All stages' : s === 'early' ? 'Early (Starting + Fresh)' : s === 'STARTING' ? '⚡ Starting' : STAGE_LABEL[s]}
-              </Chip>
-            ))}
-            <Info id="stage" />
-          </div>
-          <div className="mb-3 flex flex-wrap items-center gap-2">
+          <Tabs
+            label="Stage"
+            value={stage}
+            onChange={setStage}
+            options={stages.map((st) => ({ k: st, count: counts[st] ?? 0, label: st === 'all' ? 'All' : st === 'early' ? 'Early' : st === 'STARTING' ? <><span className="text-accent">⚡</span>Starting</> : STAGE_LABEL[st], title: st === 'early' ? 'Starting + Fresh' : undefined }))}
+            after={<Info id="stage" />}
+          />
+          <div className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 py-3 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:px-0">
             <Segmented label="Size" value={size} onChange={setSize} options={[{ k: 'all', label: 'All sizes' }, { k: 'LARGE', label: 'Large' }, { k: 'MID', label: 'Mid' }, { k: 'SMALL', label: 'Small' }]} />
-            <Chip on={confirmed} onClick={() => setConfirmed(!confirmed)} title="Trend conditions held on the last two closes">✔ Confirmed</Chip>
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search F&O stock…" aria-label="Search F&O stocks" className="min-h-10 min-w-40 flex-1 rounded-xl border border-line bg-transparent px-3 text-sm sm:max-w-xs" />
-            <span className="ml-auto text-sm text-muted">{rows.length} shown</span>
-            <MobileSort sort={sort} set={set} options={SORT_LABEL} />
+            <Chip on={confirmed} onClick={() => setConfirmed(!confirmed)} title="Trend conditions held on the last two closes">Confirmed</Chip>
+            <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search F&O stock…" aria-label="Search F&O stocks" className="min-h-9 w-44 shrink-0 rounded-xl border border-line bg-surface px-3 text-sm sm:w-56" />
+            <span className="ml-auto flex items-center gap-2">
+              <span className="text-[13px] text-muted">{rows.length} shown</span>
+              <MobileSort sort={sort} set={set} options={SORT_LABEL} />
+            </span>
           </div>
 
-          <div role="row" className="label sticky top-0 z-10 hidden items-center gap-1 border-b border-line bg-bg/95 py-2 pr-1 backdrop-blur sm:flex">
+          <div role="row" className="label sticky top-0 z-10 hidden items-center gap-1 border-y border-line bg-bg/95 py-2.5 pr-1 backdrop-blur xl:flex">
             <span className="w-10 shrink-0" />
-            <span className={cx('grid flex-1 items-center gap-x-2', GRIDS[play])}>
-              {H('stock', 'Stock', 'stock')}{H('today', 'Price', 'price')}{H('score', 'Score', 'score')}{H('stage', 'Stage', 'stage')}
-              {play !== 'futures' && <span className="flex items-center gap-1">Idea <Info id="strike" /></span>}
+            <span className="grid flex-1 items-center gap-x-2.5" style={{ gridTemplateColumns: COLS[play] }}>
+              {H('stock', 'Stock', 'stock', 'left')}{H('today', 'Price', 'price')}{H('score', 'Ichimoku', 'score')}{H('stage', 'Stage', 'stage', 'left')}
+              {play !== 'futures' ? <span className="flex items-center gap-1 whitespace-nowrap">Strike <Info id="strike" /></span> : H('expiry', 'Expiry', 'expiry')}
               {play === 'sell' ? (
-                <>{H('cushion', 'Cushion', 'cushion')}{H('risk', 'Trend stop', 'risk')}{H('expiry', 'Expiry', 'expiry')}</>
+                <>{H('cushion', 'Cushion', 'cushion')}{H('risk', 'Stop', 'risk')}</>
               ) : (
-                <>{H('move', fall ? 'Fall · by' : 'Move · by', 'upside')}{H('risk', 'Risk · SL', 'risk')}{H('rr', 'R:R', 'rr')}</>
+                <>{H('move', fall ? 'Fall' : 'Move', 'upside')}{H('risk', 'Risk', 'risk')}{H('rr', 'R:R', 'rr')}</>
               )}
               {H('win', 'Win', 'win')}
               {play === 'futures' && H('lot', 'Per lot', 'lot')}
-              {H('fit', 'Fit', 'fit', 'right')}
+              {H('fit', 'Fit', 'fit')}
             </span>
             <span className="w-4 shrink-0" />
           </div>

@@ -16,7 +16,12 @@ export default defineConfig({
         background_color: '#000000',
         theme_color: '#000000',
         start_url: '/',
-        icons: [],
+        description: 'Ichimoku swing setups for NSE stocks, live momentum alerts and F&O plays.',
+        icons: [
+          { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
       },
       workbox: {
         // The service worker must never touch the API: market data is live or it is nothing.
@@ -24,7 +29,7 @@ export default defineConfig({
         // Push and notification-click handlers for alerts with the browser closed (public/push-sw.js).
         importScripts: ['push-sw.js'],
         runtimeCaching: [],
-        globPatterns: ['**/*.{js,css,html,svg,woff2}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
       },
     }),
   ],

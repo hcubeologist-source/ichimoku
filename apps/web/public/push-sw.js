@@ -13,6 +13,8 @@ self.addEventListener('push', (event) => {
     self.registration.showNotification(d.title || 'Ichimoku alert', {
       body: d.body || '',
       tag: d.tag || undefined,
+      icon: '/icon-192.png',
+      badge: '/favicon-32.png',
       data: { url: d.url || '/' },
     }),
   );

@@ -18,6 +18,7 @@
  */
 import type { BoardRow } from './alerts';
 import type { SnapshotRow } from './snapshot';
+import { NIFTY_100, NIFTY_MIDCAP_150 } from './indexLists';
 
 export type Stage = 'STARTING' | 'FRESH' | 'PULLBACK' | 'TRENDING' | 'BUILDING' | 'EXTENDED' | 'NONE';
 export type Dir = 1 | -1 | 0;
@@ -122,17 +123,18 @@ export const SIZE_LABEL: Record<Size, string> = { LARGE: 'Large', MID: 'Mid', SM
 
 const sizeCache = new WeakMap<readonly SnapshotRow[], Map<string, Size>>();
 /**
- * Size tier by average daily traded value, the closest proxy the data has for market cap (Upstox's instrument
- * master carries no market cap): the 100 most traded NSE stocks are Large, the next 150 Mid, the rest Small. The
- * same cut-offs SEBI uses for market-cap ranks (1-100, 101-250).
+ * Size tier from NSE's official index lists: Nifty 100 = Large, Nifty Midcap 150 = Mid (the SEBI top-100 / next-150
+ * market-cap split), everything else Small. A BSE listing takes the tier of the same symbol on NSE. The lists live in
+ * indexLists.ts (scripts/update-index-lists.mjs refreshes them after each rebalance).
  */
+export function sizeOf(sym: string): Size {
+  return NIFTY_100.has(sym) ? 'LARGE' : NIFTY_MIDCAP_150.has(sym) ? 'MID' : 'SMALL';
+}
 export function sizeTiers(rows: readonly SnapshotRow[]): Map<string, Size> {
   const hit = sizeCache.get(rows);
   if (hit) return hit;
   const m = new Map<string, Size>();
-  const nse = rows.filter((r) => r.ex === 'NSE' && !isFund(r)).sort((a, b) => b.turnoverCr - a.turnoverCr);
-  nse.forEach((r, i) => m.set(r.key, i < 100 ? 'LARGE' : i < 250 ? 'MID' : 'SMALL'));
-  for (const r of rows) if (!m.has(r.key)) m.set(r.key, 'SMALL');
+  for (const r of rows) m.set(r.key, isFund(r) ? 'SMALL' : sizeOf(r.sym));
   sizeCache.set(rows, m);
   return m;
 }

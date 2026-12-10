@@ -50,13 +50,11 @@ function Score({ score: points, close: closePoints, live }: { score: number; clo
   const moved = live && close != null && close !== score;
   const half = hasHalfPoint(points) ? ' Moderate volume adds a half point (not shown).' : '';
   const tip = live
-    ? `Live Ichimoku score ${score} of 7 from the current price (provisional until the 15:30 close). Last close: ${close}.${half}`
+    ? `Live Ichimoku score ${score} of 7 from the current price (provisional until the 15:30 close). Last close: ${close}${moved ? (score > close! ? ' (up)' : ' (down)') : ''}.${half}`
     : `Ichimoku score ${score} of 7 at the last close (cloud, Tenkan/Kijun, span colour, volume, Kijun distance).${half}`;
   return (
     <span className="relative inline-flex items-center gap-1.5" title={tip}>
-      {live && <span className="absolute -left-1.5 top-0.5 size-1.5 animate-pulse rounded-full bg-bull" aria-label="live" />}
-      {moved && <span className={cx('num absolute -bottom-3 left-0 text-[10px]', score > close! ? 'text-bull' : 'text-bear')}>{score > close! ? '▲' : '▼'} from {close}</span>}
-      <span className={cx('num w-7 text-right text-sm font-bold', score >= 7 ? 'text-bull' : score >= 6 ? 'text-fg' : 'text-muted')}>{score}</span>
+      <span className={cx('num w-4 text-right text-sm font-bold', score >= 7 ? 'text-bull' : score >= 6 ? 'text-fg' : 'text-muted')}>{score}</span>
       <span className="inline-flex gap-[2px]" aria-hidden>
         {Array.from({ length: 7 }, (_, i) => (
           <span key={i} className={cx('h-3 w-1 rounded-sm', i < score ? (score >= 7 ? 'bg-bull' : 'bg-bull/60') : 'bg-line')} />
@@ -145,12 +143,12 @@ type Row = BoardRow & { odds?: Odds; m: SetupMetrics; st: StageView; start: Mome
 
 const TABS = {
   starting: { label: '⚡ Momentum starting', hint: 'Trends turning up right now on volume, before the day’s move is spent (live). Outside market hours: setups that started forming at the last close' },
-  best: { label: 'Best setups', hint: 'Score 6+, confirmed, not extended (within 6% of Kijun), ordered by rank' },
-  large: { label: 'Large caps', hint: 'The 100 most traded stocks with a bullish trend, ordered by rank' },
+  best: { label: 'Best setups', hint: 'Score 6+, confirmed, not extended (within 6% of Kijun), ordered by score' },
+  large: { label: 'Large caps', hint: 'The 100 most traded stocks with a bullish trend, ordered by score' },
   fresh: { label: 'Fresh', hint: 'Confirmed in the last 5 sessions: early in the move' },
 } as const;
 type Tab = keyof typeof TABS;
-type DeskSort = 'tab' | 'stock' | 'score' | 'today' | 'upside' | 'risk' | 'rr' | 'win';
+type DeskSort = 'tab' | 'stock' | 'score' | 'price' | 'today' | 'upside' | 'risk' | 'rr' | 'win';
 
 function pick(tab: Tab, rows: Row[], sizes: Map<string, Size>, open: boolean): Row[] {
   const byRank = (a: Row, b: Row) => b.rank - a.rank || b.row.turnoverCr - a.row.turnoverCr;
@@ -175,28 +173,29 @@ const rrTone = (rr: number | null) => (rr == null ? 'text-muted' : rr >= 2 ? 'te
 const winTone = (w: number | null) => (w == null ? 'text-muted' : w >= 0.4 ? 'text-bull font-semibold' : w >= 0.3 ? 'text-fg' : 'text-muted');
 
 const deskValue = (b: Row, k: DeskSort): number | null =>
-  k === 'stock' ? b.row.turnoverCr : k === 'score' ? b.score : k === 'today' ? b.dayPct : k === 'upside' ? b.m.upside : k === 'risk' ? b.m.risk : k === 'rr' ? b.m.rr : k === 'win' ? b.m.win : null;
+  k === 'stock' ? b.row.turnoverCr : k === 'score' ? b.score : k === 'price' ? b.ltp : k === 'today' ? b.dayPct : k === 'upside' ? b.m.upside : k === 'risk' ? b.m.risk : k === 'rr' ? b.m.rr : k === 'win' ? b.m.win : null;
 
 function BoardTable({ rows, limit, tab, sort, onSort }: { rows: Row[]; limit: number; tab: Tab; sort: SortState<DeskSort>; onSort: (k: DeskSort) => void }) {
   const shown = rows.slice(0, limit);
-  const H = (k: DeskSort, label: string, info: MetricId, align?: 'right') => <SortHead k={k} sort={sort} onSort={onSort} info={info} align={align}>{label}</SortHead>;
+  const H = (k: DeskSort, label: string, info: MetricId | undefined, align?: 'right') => <SortHead k={k} sort={sort} onSort={onSort} info={info} align={align}>{label}</SortHead>;
   return (
     <div className="-mx-4 overflow-x-auto sm:-mx-5">
       {/* Fixed column widths: switching tabs never moves the columns. */}
-      <table className="num w-full min-w-[680px] table-fixed text-sm">
+      <table className="num w-full min-w-[740px] table-fixed text-sm">
         <colgroup>
-          <col className="w-10" /><col /><col className="w-[84px]" /><col className="w-[104px]" /><col className="w-[90px]" /><col className="w-[72px]" /><col className="w-[64px]" /><col className="w-[64px]" />
+          <col className="w-12" /><col /><col className="w-[108px]" /><col className="w-[92px]" /><col className="w-[76px]" /><col className="w-[84px]" /><col className="w-[68px]" /><col className="w-[60px]" /><col className="w-[80px]" />
         </colgroup>
         <thead>
           <tr className="label border-b border-line text-left [&>th]:whitespace-nowrap [&>th]:px-2 [&>th]:pb-2 [&>th]:font-semibold">
             <th></th>
             <th>{H('stock', 'Stock', tab === 'starting' ? 'start' : 'stock')}</th>
-            <th>{H('score', 'Score', 'score')}</th>
-            <th>{H('today', 'Price · today', 'price', 'right')}</th>
+            <th>{H('score', 'Ichimoku', 'score')}</th>
+            <th>{H('price', 'Price', 'price', 'right')}</th>
+            <th>{H('today', 'Today', undefined, 'right')}</th>
             <th>{H('upside', 'Upside', 'upside', 'right')}</th>
             <th>{H('risk', 'Risk', 'risk', 'right')}</th>
             <th>{H('rr', 'R:R', 'rr', 'right')}</th>
-            <th className="pr-4 sm:pr-5">{H('win', 'Win', 'win', 'right')}</th>
+            <th className="!pr-4 sm:!pr-5">{H('win', 'Win', 'win', 'right')}</th>
           </tr>
         </thead>
         <tbody>
@@ -204,29 +203,20 @@ function BoardTable({ rows, limit, tab, sort, onSort }: { rows: Row[]; limit: nu
             <tr key={b.row.key} className={cx('group border-b border-line/60 hover:bg-surface2/60', ROW_H)}>
               <td className="pl-1.5 sm:pl-2.5"><Star row={b.row} price={b.ltp} /></td>
               <td className="px-2">
-                <Link to="/stock/$key" params={{ key: b.row.key }} className="block min-w-0" title={b.st.why}>
+                <Link to="/stock/$key" params={{ key: b.row.key }} className="block min-w-0" title={`${b.row.name}. ${b.start ? `Live: ${b.start.reasons.join(', ')}.` : b.st.why}`}>
                   <span className="flex items-center gap-1.5">
                     <span className="truncate font-semibold group-hover:underline">{b.row.sym}</span>
                     {b.odds?.verdict === 'BUY_SETUP' && <Chip tone="bull">BUY</Chip>}
                   </span>
-                  <span className="block truncate text-xs text-muted">
-                    {b.start ? <span className="text-accent">{b.start.reasons.slice(0, 2).join(' · ')}</span> : b.sinceSignal != null ? <>signal {b.row.age}d ago · <span className={toneText(b.sinceSignal)}>{sp(b.sinceSignal, 1)}</span></> : b.st.why}
-                  </span>
+                  {b.start && <span className="block truncate text-xs text-accent">{b.start.reasons[0]}</span>}
                 </Link>
               </td>
               <td className="px-2"><Score score={b.score} close={b.row.score} live={!!b.now} /></td>
-              <td className="px-2 text-right">
-                <span className="block">{rupees(b.ltp)}</span>
-                <span className={cx('block text-xs', toneText(b.dayPct))}>
-                  {sp(b.dayPct, 2)}{b.projRvol != null && <span className="text-muted"> · {b.projRvol.toFixed(1)}×</span>}
-                </span>
-              </td>
+              <td className="px-2 text-right">{rupees(b.ltp)}</td>
+              <td className={cx('px-2 text-right', toneText(b.dayPct))} title={b.projRvol != null ? `Volume ${b.projRvol.toFixed(1)}× normal (projected to a full day)` : undefined}>{sp(b.dayPct, 2)}</td>
               <td className="px-2 text-right">
                 {b.m.upside != null ? (
-                  <span title={`After ${b.m.n} past signals on this stock (blended with all stocks) the best gain averaged ${sp(b.m.upside, 1)}, typically by session ${b.m.days}. An average, not a promise.`}>
-                    <span className="block font-semibold text-bull">{sp(b.m.upside, 1)}</span>
-                    <span className="block text-[11px] leading-3 text-muted">in ~{b.m.days}d</span>
-                  </span>
+                  <span className="font-semibold text-bull" title={`After ${b.m.n} past signals on this stock (blended with all stocks) the best gain averaged ${sp(b.m.upside, 1)}, typically by session ${b.m.days}. An average, not a promise.`}>{sp(b.m.upside, 1)}</span>
                 ) : <span className="text-muted">—</span>}
               </td>
               <td className="px-2 text-right">{b.m.risk != null ? <span className="text-bear">−{b.m.risk.toFixed(1)}%</span> : <span className="text-muted">—</span>}</td>
@@ -237,7 +227,7 @@ function BoardTable({ rows, limit, tab, sort, onSort }: { rows: Row[]; limit: nu
           {/* Keep the card the same height on every tab. */}
           {shown.length < Math.min(limit, ROWS) && Array.from({ length: Math.min(limit, ROWS) - shown.length }, (_, i) => (
             <tr key={`pad${i}`} className={ROW_H} aria-hidden>
-              {i === 0 && shown.length === 0 ? <td colSpan={8} className="text-center text-sm text-muted">{tab === 'starting' ? 'No stock is starting a move right now. This list fills during market hours as trends turn.' : 'Nothing in this list right now.'}</td> : <td colSpan={8} />}
+              {i === 0 && shown.length === 0 ? <td colSpan={9} className="text-center text-sm text-muted">{tab === 'starting' ? 'No stock is starting a move right now. This list fills during market hours as trends turn.' : 'Nothing in this list right now.'}</td> : <td colSpan={9} />}
             </tr>
           ))}
         </tbody>

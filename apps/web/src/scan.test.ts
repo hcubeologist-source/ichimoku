@@ -39,11 +39,11 @@ describe('scanner v2', () => {
   });
 
   it('large caps rank above thin stocks with the same setup', () => {
-    const big = row('BIG', { turnoverCr: 2000 });
+    const big = row('RELIANCE', { turnoverCr: 2000 });
     const small = row('SMALL', { turnoverCr: 8, liq: 'OKAY' });
     const all = buildScan([small, big], NONE);
-    expect(syms(sortScan(all, 'rank', 'desc', 'bull'))).toEqual(['BIG', 'SMALL']);
-    expect(all.find((x) => x.r.sym === 'BIG')!.size).toBe('LARGE');
+    expect(syms(sortScan(all, 'rank', 'desc', 'bull'))).toEqual(['RELIANCE', 'SMALL']);
+    expect(all.find((x) => x.r.sym === 'RELIANCE')!.size).toBe('LARGE');
   });
 
   it('stages: starting (first close / rising score), fresh, pullback, extended', () => {

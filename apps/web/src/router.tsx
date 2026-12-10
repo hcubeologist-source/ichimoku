@@ -36,7 +36,7 @@ function Shell() {
     <div className="min-h-screen lg:grid lg:grid-cols-[15rem_1fr]">
       <aside className="hidden border-r border-line bg-surface lg:flex lg:flex-col lg:p-4" aria-label="Sidebar">
         <div className="mb-6 flex items-center gap-2 px-2">
-          <span aria-hidden className="grid size-8 place-items-center rounded-lg bg-fg text-sm font-black text-bg">一</span>
+          <img src="/favicon.svg" alt="" className="size-8 rounded-lg" />
           <span className="flex-1 font-semibold tracking-tight">Ichimoku</span>
           <Bell align="left" />
         </div>
@@ -56,7 +56,7 @@ function Shell() {
 
       <div className="flex min-w-0 flex-col pb-20 lg:pb-0">
         <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-line bg-bg/90 px-4 py-2.5 backdrop-blur lg:hidden">
-          <span className="font-semibold tracking-tight">Ichimoku Scanner</span>
+          <span className="flex items-center gap-2 font-semibold tracking-tight"><img src="/favicon.svg" alt="" className="size-7 rounded-md" />Ichimoku</span>
           <div className="flex items-center gap-1">
             <ModeBadge />
             <Bell />

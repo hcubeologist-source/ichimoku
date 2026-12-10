@@ -95,7 +95,7 @@ export function Info({ id, className }: { id: MetricId; className?: string }) {
     };
   }, [open]);
   return (
-    <span className={cx('inline-flex normal-case tracking-normal', className)}>
+    <span className={cx('inline-flex items-center normal-case tracking-normal', className)}>
       <button
         ref={btn}
         type="button"
@@ -107,9 +107,9 @@ export function Info({ id, className }: { id: MetricId; className?: string }) {
           if (pos) setPos(null);
           else place();
         }}
-        className="grid size-5 place-items-center rounded-full border border-line text-[10px] font-bold leading-none text-muted hover:border-fg hover:text-fg"
+        className={cx('relative grid size-4 shrink-0 place-items-center rounded-full text-muted/70 transition-colors before:absolute before:-inset-1.5 hover:text-fg', pos && 'text-fg')}
       >
-        i
+        <svg viewBox="0 0 16 16" aria-hidden className="size-3.5"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" strokeWidth="1.3" /><circle cx="8" cy="4.9" r="0.95" fill="currentColor" /><path d="M8 7.2v4.4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
       </button>
       {pos &&
         createPortal(
@@ -131,14 +131,14 @@ export function Info({ id, className }: { id: MetricId; className?: string }) {
   );
 }
 
-/** A sortable column header with its ⓘ. */
+/** A sortable column header with its ⓘ. The label and arrow never wrap; numeric columns align right. */
 export function SortHead<K extends string>({ k, sort, onSort, info, children, className, align = 'left' }: { k: K; sort: SortState<K>; onSort: (k: K) => void; info?: MetricId; children: ReactNode; className?: string; align?: 'left' | 'right' }) {
   const active = sort.key === k;
   return (
-    <span className={cx('flex items-center gap-1', align === 'right' && 'justify-end', className)} aria-sort={active ? (sort.dir === 'desc' ? 'descending' : 'ascending') : 'none'} role="columnheader">
+    <span className={cx('flex min-w-0 items-center gap-1 whitespace-nowrap', align === 'right' && 'justify-end', className)} aria-sort={active ? (sort.dir === 'desc' ? 'descending' : 'ascending') : 'none'} role="columnheader">
       <button type="button" onClick={() => onSort(k)} title={active ? (sort.dir === 'desc' ? 'Sorted high to low: click for low to high' : 'Sorted low to high: click for high to low') : 'Sort high to low'} className={cx('inline-flex items-center gap-0.5 uppercase hover:text-fg', active && 'text-fg')}>
         {children}
-        <span aria-hidden className={cx('text-[9px]', !active && 'opacity-0')}>{sort.dir === 'desc' ? '▼' : '▲'}</span>
+        {active && <span aria-hidden className="text-[8px]">{sort.dir === 'desc' ? '▼' : '▲'}</span>}
       </button>
       {info && <Info id={info} />}
     </span>
@@ -162,20 +162,39 @@ export function MobileSort<K extends string>({ sort, set, options }: { sort: Sor
 /** Filter chip (toggle). */
 export function Chip({ on, onClick, children, title, count }: { on: boolean; onClick: () => void; children: ReactNode; title?: string; count?: number }) {
   return (
-    <button type="button" aria-pressed={on} onClick={onClick} title={title} className={cx('inline-flex min-h-10 items-center gap-1.5 rounded-xl border px-3 text-sm', on ? 'border-fg bg-fg text-bg' : 'border-line text-muted hover:text-fg')}>
+    <button type="button" aria-pressed={on} onClick={onClick} title={title} className={cx('inline-flex min-h-9 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-[13px] font-medium transition-colors', on ? 'border-accent/60 bg-accent/10 text-fg' : 'border-line text-muted hover:border-muted hover:text-fg')}>
+      {on && <span aria-hidden className="text-accent">✓</span>}
       {children}
-      {count != null && <span className={cx('num text-xs', on ? 'opacity-70' : 'opacity-60')}>{count}</span>}
+      {count != null && <span className="num text-xs opacity-60">{count}</span>}
     </button>
+  );
+}
+
+/** Underlined tab strip with counts (scrolls sideways on narrow screens). */
+export function Tabs<K extends string>({ value, onChange, options, label, after }: { value: K; onChange: (k: K) => void; options: { k: K; label: ReactNode; count?: number; title?: string }[]; label: string; after?: ReactNode }) {
+  return (
+    <div className="flex items-center gap-2 border-b border-line">
+      <div role="tablist" aria-label={label} className="-mb-px flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none]">
+        {options.map((o) => (
+          <button key={o.k} type="button" role="tab" aria-selected={value === o.k} onClick={() => onChange(o.k)} title={o.title}
+            className={cx('inline-flex min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors', value === o.k ? 'border-fg text-fg' : 'border-transparent text-muted hover:text-fg')}>
+            {o.label}
+            {o.count != null && <span className={cx('num rounded-full px-1.5 text-[11px]', value === o.k ? 'bg-surface2 text-fg' : 'text-muted')}>{o.count}</span>}
+          </button>
+        ))}
+      </div>
+      {after}
+    </div>
   );
 }
 
 /** Segmented control (one of several). */
 export function Segmented<K extends string>({ value, onChange, options, label }: { value: K; onChange: (k: K) => void; options: { k: K; label: ReactNode; tone?: 'bull' | 'bear' }[]; label: string }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex rounded-xl border border-line p-0.5">
+    <div role="radiogroup" aria-label={label} className="inline-flex shrink-0 rounded-xl border border-line p-0.5">
       {options.map((o) => (
         <button key={o.k} type="button" role="radio" aria-checked={value === o.k} onClick={() => onChange(o.k)}
-          className={cx('min-h-9 rounded-lg px-3 text-sm font-medium', value === o.k ? (o.tone === 'bull' ? 'bg-bull/15 text-bull' : o.tone === 'bear' ? 'bg-bear/15 text-bear' : 'bg-surface2 text-fg') : 'text-muted hover:text-fg')}>
+          className={cx('min-h-8 whitespace-nowrap rounded-lg px-3 text-[13px] font-medium', value === o.k ? (o.tone === 'bull' ? 'bg-bull/15 text-bull' : o.tone === 'bear' ? 'bg-bear/15 text-bear' : 'bg-surface2 text-fg') : 'text-muted hover:text-fg')}>
           {o.label}
         </button>
       ))}

@@ -34,7 +34,7 @@ function beep() {
 /** System notification. Desktop browsers take `new Notification`; Android needs the service worker. */
 async function systemNotify(a: Alert, open: (key: string) => void) {
   if (!notifySupported() || Notification.permission !== 'granted') return;
-  const opts: NotificationOptions = { body: a.text, tag: a.id, data: { url: `/stock/${encodeURIComponent(a.key)}` } };
+  const opts: NotificationOptions = { body: a.text, tag: a.id, icon: '/icon-192.png', badge: '/favicon-32.png', data: { url: `/stock/${encodeURIComponent(a.key)}` } };
   try {
     const n = new Notification(a.title, opts);
     n.onclick = () => {
