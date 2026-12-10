@@ -172,6 +172,7 @@ export function useNotificationMutations() {
 
 const LEGACY_DONE = 'ichimoku-legacy-imported';
 let unsub: (() => void) | null = null;
+let stopExtra: (() => void) | null = null;
 let syncing = false;
 
 /** After sign-in: load the person's watchlist and alert prefs into the UI store and keep the server in step. */
@@ -191,37 +192,97 @@ export async function startUserSync(userId: string) {
     rows = up.map((u) => ({ ...u, name: u.name }));
   }
   localStorage.setItem(LEGACY_DONE, '1');
-  const watchMeta: Record<string, WatchMeta> = {};
-  for (const r of rows) watchMeta[r.instrument_key] = { at: Date.parse(r.added_at), price: r.added_price == null ? null : Number(r.added_price), sym: r.symbol, name: r.name ?? undefined };
-  const prefs = { ...DEFAULT_ALERTS, ...((p.data?.prefs as Partial<AlertPrefs> | undefined) ?? {}) };
-  useUI.setState({ watchlist: rows.map((r) => r.instrument_key), watchMeta, alertPrefs: prefs });
+  apply(rows, p.data?.prefs as Partial<AlertPrefs> | undefined, true);
   syncing = false;
 
   let prevList = useUI.getState().watchlist;
   let prevPrefs = useUI.getState().alertPrefs;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let inflight = 0;
+
+  /** Server is the source of truth: replace the local lists with what it holds. Skipped while a local change is still on its way. */
+  const pull = async () => {
+    if (inflight > 0 || timer) return;
+    const [w2, p2] = await Promise.all([
+      sb.from('watchlist').select('instrument_key, symbol, name, added_at, added_price').eq('user_id', userId).order('added_at'),
+      sb.from('alert_prefs').select('prefs').eq('user_id', userId).maybeSingle(),
+    ]);
+    if (w2.error || inflight > 0 || timer) return; // failed read: keep what is shown rather than wiping it
+    syncing = true;
+    apply((w2.data ?? []) as WatchRow[], p2.error ? undefined : (p2.data?.prefs as Partial<AlertPrefs> | undefined) ?? {}, false);
+    prevList = useUI.getState().watchlist;
+    prevPrefs = useUI.getState().alertPrefs;
+    syncing = false;
+  };
+
+  /** A write that retries, then re-reads the server so every screen shows what was really saved. */
+  const write = (fn: () => PromiseLike<{ error: unknown }>) => {
+    inflight++;
+    void (async () => {
+      for (let i = 0; i < 4; i++) {
+        try {
+          if (!(await fn()).error) break;
+        } catch {
+          /* network: retry */
+        }
+        await new Promise((r) => setTimeout(r, 1000 * 2 ** i));
+      }
+    })().finally(() => {
+      inflight--;
+      void pull();
+    });
+  };
+
   unsub = useUI.subscribe((s) => {
     if (syncing) return;
     if (s.watchlist !== prevList) {
       const added = s.watchlist.filter((k) => !prevList.includes(k));
       const removed = prevList.filter((k) => !s.watchlist.includes(k));
       prevList = s.watchlist;
-      if (added.length)
-        void sb.from('watchlist').upsert(added.map((k) => ({ user_id: userId, instrument_key: k, symbol: s.watchMeta[k]?.sym ?? k.split('|')[1] ?? k, name: s.watchMeta[k]?.name ?? null, added_at: new Date(s.watchMeta[k]?.at ?? Date.now()).toISOString(), added_price: s.watchMeta[k]?.price ?? null })));
-      if (removed.length) void sb.from('watchlist').delete().eq('user_id', userId).in('instrument_key', removed);
+      if (added.length) write(() => sb.from('watchlist').upsert(added.map((k) => ({ user_id: userId, instrument_key: k, symbol: s.watchMeta[k]?.sym ?? k.split('|')[1] ?? k, name: s.watchMeta[k]?.name ?? null, added_at: new Date(s.watchMeta[k]?.at ?? Date.now()).toISOString(), added_price: s.watchMeta[k]?.price ?? null }))));
+      if (removed.length) write(() => sb.from('watchlist').delete().eq('user_id', userId).in('instrument_key', removed));
     }
     if (s.alertPrefs !== prevPrefs) {
       prevPrefs = s.alertPrefs;
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => void sb.from('alert_prefs').upsert({ user_id: userId, prefs: s.alertPrefs, updated_at: new Date().toISOString() }), 800);
+      timer = setTimeout(() => {
+        timer = null;
+        write(() => sb.from('alert_prefs').upsert({ user_id: userId, prefs: s.alertPrefs, updated_at: new Date().toISOString() }));
+      }, 800);
     }
   });
+
+  // Other devices: re-read when this one comes back to the foreground, and every minute while open.
+  const onShow = () => document.visibilityState === 'visible' && void pull();
+  document.addEventListener('visibilitychange', onShow);
+  window.addEventListener('focus', onShow);
+  const poll = setInterval(onShow, 60_000);
+  stopExtra = () => {
+    document.removeEventListener('visibilitychange', onShow);
+    window.removeEventListener('focus', onShow);
+    clearInterval(poll);
+    if (timer) clearTimeout(timer);
+  };
+}
+
+function apply(rows: WatchRow[], prefsIn: Partial<AlertPrefs> | undefined, first: boolean) {
+  const watchMeta: Record<string, WatchMeta> = {};
+  for (const r of rows) watchMeta[r.instrument_key] = { at: Date.parse(r.added_at), price: r.added_price == null ? null : Number(r.added_price), sym: r.symbol, name: r.name ?? undefined };
+  const keys = rows.map((r) => r.instrument_key);
+  const cur = useUI.getState();
+  const same = keys.length === cur.watchlist.length && keys.every((k, i) => k === cur.watchlist[i]);
+  const patch: Partial<ReturnType<typeof useUI.getState>> = {};
+  if (first || !same) Object.assign(patch, { watchlist: keys, watchMeta });
+  if (prefsIn && (first || JSON.stringify({ ...DEFAULT_ALERTS, ...prefsIn }) !== JSON.stringify(cur.alertPrefs))) patch.alertPrefs = { ...DEFAULT_ALERTS, ...prefsIn };
+  if (Object.keys(patch).length) useUI.setState(patch);
 }
 
 /** Sign-out: forget this person's data in the browser. */
 export function stopUserSync(clear = false) {
   unsub?.();
   unsub = null;
+  stopExtra?.();
+  stopExtra = null;
   if (clear) useUI.setState({ watchlist: [], watchMeta: {}, alertPrefs: DEFAULT_ALERTS });
 }
 

@@ -185,11 +185,13 @@ export async function runPipeline(d: Deps) {
 
   // Market context, evidence and trade plans are computed once here (they need candle history the browser never gets).
   const idx = async (key: string) => client.dailyCandles(key, from, today, { priority: Priority.BACKFILL }).then((c) => dropPartial(c, now)).catch(() => undefined);
+  log(`all stocks processed (${rows.size} rows, ${stats.failed} failed); fetching index history`);
   const [nifty50, nifty500, vix] = [await idx('NSE_INDEX|Nifty 50'), await idx('NSE_INDEX|Nifty 500'), await idx('NSE_INDEX|India VIX')];
   const all = [...rows.values()];
   const regime = regimeOf({ nifty50, nifty500, vix, breadth: breadthOf(all) });
   log(`regime: ${regime.regime} (${regime.score}/${regime.maxScore})`);
 
+  log('running backtests');
   const tradesByKey = new Map<string, Trade[]>();
   const pooled: Trade[] = [];
   for (const r of all) {
