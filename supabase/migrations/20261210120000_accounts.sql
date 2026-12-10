@@ -46,8 +46,13 @@ declare
   by_admin boolean := nullif(new.raw_app_meta_data ->> 'display_name', '') is not null;
 begin
   select * into r from public.roster where lower(email) = lower(new.email);
-  if not by_admin and (r.email is null or new.email_confirmed_at is null) then
+  -- Roster logins (dashboard "Add user") get a profile, i.e. access, only once the email is confirmed; the
+  -- dashboard confirms right after the insert, so on_auth_user_confirmed below creates the profile then.
+  if not by_admin and r.email is null then
     raise exception 'Sign-up is closed. Ask the admin for access.';
+  end if;
+  if not by_admin and new.email_confirmed_at is null then
+    return new;
   end if;
   insert into public.profiles (id, display_name, email, role)
   values (
@@ -62,6 +67,9 @@ end;
 $$;
 revoke all on function app.on_auth_user_created() from public;
 create trigger on_auth_user_created after insert on auth.users for each row execute function app.on_auth_user_created();
+create trigger on_auth_user_confirmed after update of email_confirmed_at on auth.users for each row
+  when (old.email_confirmed_at is null and new.email_confirmed_at is not null)
+  execute function app.on_auth_user_created();
 
 create table public.watchlist (
   user_id uuid not null default auth.uid() references public.profiles (id) on delete cascade,
