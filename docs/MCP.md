@@ -35,6 +35,7 @@ It reads the deployed site's public API. Set `ICHIMOKU_URL` to use another deplo
 | `market_overview` | Market status, regime with reasons, trend breadth, buy setups today and what blocks the rest, the historical record of all signals, accuracy of the upside numbers |
 | `find_setups` | Ranked setups. Views: `best`, `fresh`, `pullback`, `momentum` (live). Each row has the same fields and values as the Scanner row |
 | `analyze_stock` | Any symbol in full: quote, Ichimoku lines and cloud, score breakdown (live and close), the six metrics with inputs, a trade plan with every gate (`blocked` + failing gates when it does not pass), levels, events, signal history, news, optional candles |
+| `fno_setups` | F&O stocks split into long and short setups, with lot, expiry, per-lot ₹ risk and reward, and an ATM option idea |
 | `check_position` | A position you hold: P&L, distance to target and stop, historical odds of target before stop, suggested stops, realistic target, Ichimoku exit conditions, factual summary |
 | `compare_stocks` | Side by side for 1-10 symbols, same fields as `find_setups` |
 | `search_stocks` | Find a symbol by name |

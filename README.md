@@ -9,7 +9,7 @@ packages/upstox    Upstox read-only client
 packages/pipeline  daily snapshot build
 packages/mcp       MCP server (tools for AI assistants), no dependencies
 apps/worker        Hono API on Cloudflare Pages (_worker.js), includes POST /api/mcp
-apps/web           React app (Desk, Scanner, Stock, News, Paper, Lab)
+apps/web           React app (Desk, Scanner, F&O, Stock, News, Paper, Lab)
 ```
 
 `npm run check` runs typecheck, lint, tests and build. Deploys go out on push to `main`.
@@ -64,3 +64,10 @@ The row above, plus:
 ### `check_position(symbol, entry_price, entry_date?, target_pct | target_price, stop_price?, holding_days = 10)`
 
 pnl_pct, pnl_per_share, target_price, distance_to_target_pct, stop_price (yours, or the trade-plan rule), distance_to_stop_pct, sessions_held/remaining, `probability` (this stock from entry and from now: target before stop within the window, with sample; pooled set where the target matches +5/6/7%), `suggested_stops` (Kijun, swing low, 1 and 1.5 ATR, plan rule; % from entry and price), `realistic_target` (scanner upside vs your target, history percentiles), `exit_conditions` (close below Kijun, inside the cloud, bearish TK cross, chikou below price, events in the window), `events`, a factual `summary` and the not-investment-advice `note`.
+
+### `fno_setups(side = long | short, limit, confirmed_only = true, max_risk_per_lot_rs?)`
+
+Stocks with NSE futures & options (about 218), as on the web **F&O** tab. Each row is the stock row above plus `fno`:
+side (`long` for score 2+, `short` for -2 or less), idea (long future / ATM call, or short future / ATM put), expected_move_pct (negative for shorts) and expected_by_date, risk_to_stop_pct and stop_price (above the price for shorts), reward_to_risk, win_chance_pct and sample, lot, contract_expiry (next month when the typical move comes after near expiry), sessions_to_expiry, contract_value_rs, risk_per_lot_rs, reward_per_lot_rs, atm_strike, option_type. `margin_rs` and `option_premium` are null with a reason (not available read-only). `analyze_stock` carries the same `fno` block.
+
+Short-side history replays the long desk rules on the mirrored price series (p -> K/p); returns map back exactly, signals match the chart's bearish signals closely but not exactly. Charges are the equity-delivery ones, so conservative for futures.

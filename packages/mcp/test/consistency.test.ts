@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  buildSnapshotRow, displayScore, liveLevels, priceView, rvolOf, setupMetrics, toBoardRow,
+  buildSnapshotRow, displayScore, foSetup, liveLevels, priceView, rvolOf, setupMetrics, toBoardRow,
   type Candle, type Instrument, type Quote, type SnapshotRow,
 } from '@ichimoku/core';
 import { handleRpc, type DataSource, type Snapshot } from '../src';
@@ -201,6 +201,40 @@ describe('MCP matches the web app row, same functions', () => {
     const fresh = await call(source(new Map([[r.key, q]])), 'compare_stocks', { symbols: [r.sym] });
     expect(fresh.stocks[0].price_is_live).toBe(true);
     expect(fresh.stocks[0].as_of).toMatch(/\+05:30$/);
+    Date.now = realNow;
+  });
+  it('fno_setups: long and short rows carry the same per-lot numbers as the web F&O tab', async () => {
+    for (const r of rows) {
+      r.fo = { lot: 250, exp: '2027-12-30', nlot: 300, nexp: '2028-01-27', step: 5 };
+      if (r.score <= -2) r.expS = { g: 4, d: 3, p: 0.3, n: 8 };
+    }
+    at(nextSessionTs);
+    const quotes = new Map(rows.map((r, i) => [r.key, quoteFor(r, i)]));
+    const ds = source(quotes);
+    let seen = 0;
+    for (const side of ['long', 'short'] as const) {
+      const out = await call(ds, 'fno_setups', { side, limit: 40, confirmed_only: false });
+      for (const s of out.stocks) {
+        seen++;
+        const r = rows.find((x) => x.sym === s.symbol)!;
+        const f = foSetup(r, { price: s.price })!;
+        expect(s.fno.side).toBe(side);
+        expect(s.fno.risk_per_lot_rs).toBe(f.riskPerLot);
+        expect(s.fno.contract_value_rs).toBe(f.contractValue);
+        expect(s.fno.stop_price).toBe(f.stop);
+        if (side === 'short') {
+          expect(s.fno.stop_price).toBeGreaterThan(s.price);
+          expect(s.fno.expected_move_pct).toBe(-4);
+          expect(s.fno.option_type).toBe('PE');
+        }
+        expect(s.fno.margin_rs).toBeNull();
+        expect(s.fno.margin_reason).toBeTruthy();
+      }
+    }
+    expect(seen).toBeGreaterThan(3);
+    const a = await call(ds, 'analyze_stock', { symbol: rows[0]!.sym });
+    expect(a.fno.has_fno).toBe(true);
+    for (const r of rows) { delete r.fo; delete r.expS; }
     Date.now = realNow;
   });
 });

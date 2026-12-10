@@ -39,7 +39,7 @@ describe('mcp protocol', () => {
     expect((init!.result as { protocolVersion: string }).protocolVersion).toBe('2025-06-18');
     expect(await handleRpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, ds)).toBeNull();
     const tools = await handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, ds);
-    expect((tools!.result as { tools: { name: string }[] }).tools.map((t) => t.name)).toEqual(['market_overview', 'find_setups', 'analyze_stock', 'check_position', 'compare_stocks', 'search_stocks', 'market_news']);
+    expect((tools!.result as { tools: { name: string }[] }).tools.map((t) => t.name)).toEqual(['market_overview', 'find_setups', 'analyze_stock', 'check_position', 'fno_setups', 'compare_stocks', 'search_stocks', 'market_news']);
     const batch = await handleBody([{ jsonrpc: '2.0', id: 3, method: 'ping' }, { jsonrpc: '2.0', method: 'notifications/cancelled' }], ds);
     expect(batch).toEqual([{ jsonrpc: '2.0', id: 3, result: {} }]);
     const prompt = await handleRpc({ jsonrpc: '2.0', id: 4, method: 'prompts/get', params: { name: 'discuss_opportunities', arguments: { focus: 'banks' } } }, ds);

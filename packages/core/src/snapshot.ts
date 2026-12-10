@@ -2,6 +2,7 @@ import { analyse, type Band } from './ichimoku';
 import { atr, range52, relativeVolume } from './indicators';
 import type { Instrument } from './instruments';
 import { liveLevels, type LiveLevels } from './livescore';
+import type { FoInfo } from './fno';
 import type { Expectation } from './expectation';
 import type { Candle } from './types';
 import { displayScore, hasHalfPoint } from './stockview';
@@ -51,6 +52,10 @@ export interface SnapshotRow {
   lv?: LiveLevels;
   /** Expected best gain and its timing from this stock's past signals (shrunk); bullish-leaning rows only. */
   exp?: Expectation;
+  /** Futures & options contract (stocks in the NSE F&O list only). */
+  fo?: FoInfo;
+  /** Short-side expectation from past bearish signals (F&O bearish-leaning rows only): g = typical best fall %. */
+  expS?: Expectation;
 }
 
 export interface RankPart {

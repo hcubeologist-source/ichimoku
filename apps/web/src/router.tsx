@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Link, Outlet, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
 import { ModeBadge, ReconnectBanner } from './components';
 import { Desk } from './Desk';
+import { Fno } from './Fno';
 import { Lab } from './Lab';
 import { AlertEngine, Bell } from './Notifications';
 import { News } from './News';
@@ -15,6 +16,7 @@ import { Icons } from './ui';
 const NAV = [
   { to: '/', label: 'Desk', icon: Icons.desk },
   { to: '/scanner', label: 'Scanner', icon: Icons.scanner },
+  { to: '/fno', label: 'F&O', icon: Icons.fno },
   { to: '/news', label: 'News', icon: Icons.news },
   { to: '/portfolio', label: 'Paper', icon: Icons.portfolio },
   { to: '/lab', label: 'Lab', icon: Icons.lab },
@@ -66,7 +68,7 @@ function Shell() {
         <AlertEngine />
       </div>
 
-      <nav aria-label="Primary mobile" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-6 border-t border-line bg-bg/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
+      <nav aria-label="Primary mobile" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-7 border-t border-line bg-bg/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
         {NAV.map((n) => (
           <Link key={n.to} to={n.to} activeOptions={{ exact: n.to === '/' }} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${linkCls} [&.active]:bg-transparent`}>{n.icon}{n.label}</Link>
         ))}
@@ -81,6 +83,7 @@ const page = <const P extends string>(path: P, component: () => React.JSX.Elemen
 const routeTree = root.addChildren([
   page('/', Desk),
   page('/scanner', Scanner),
+  page('/fno', Fno),
   page('/stock/$key', Stock),
   page('/settings', Settings),
   page('/news', News),

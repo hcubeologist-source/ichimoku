@@ -1,5 +1,5 @@
 import {
-  Priority, adjustIfNeeded, chunk as chunkOf, mergeNews, backtestProfile, breadthOf, buildPlan, buildSnapshotRow, evidenceOf, expectOf, expectationAccuracy, priorOf, regimeOf, buildUniverse, chunk, dropPartial, istDate, parseUpstoxDate, suspiciousGaps,
+  Priority, foContracts, liveLevels, shortExpectation, shortTrades, adjustIfNeeded, chunk as chunkOf, mergeNews, backtestProfile, breadthOf, buildPlan, buildSnapshotRow, evidenceOf, expectOf, expectationAccuracy, priorOf, regimeOf, buildUniverse, chunk, dropPartial, istDate, parseUpstoxDate, suspiciousGaps,
   type Candle, type EventCheck, type NewsItem, type Evidence, type ExpectationAccuracy, type NewsCheck, type Instrument, type RawInstrument, type RegimeResult, type SnapshotRow, type Trade, type TradePlan,
 } from '@ichimoku/core';
 import type { OhlcQuote, UpstoxClient } from '@ichimoku/upstox';
@@ -59,7 +59,8 @@ export async function runPipeline(d: Deps) {
   const today = istDate(now);
   const stats = { instruments: 0, quoted: 0, backfilled: 0, toppedUp: 0, refetched: 0, failed: 0, adjusted: 0, skippedNoHistory: 0, skippedIlliquid: 0 };
 
-  const universe: Instrument[] = buildUniverse(await d.loadMaster(), { includeBse: d.opts.includeBse });
+  const master = await d.loadMaster();
+  const universe: Instrument[] = buildUniverse(master, { includeBse: d.opts.includeBse });
   stats.instruments = universe.length;
   log(`universe: ${universe.length} instruments`);
 
@@ -191,6 +192,27 @@ export async function runPipeline(d: Deps) {
   // Expected gain and timing for every bullish-leaning row, and how accurate that expectation was out of sample.
   const expPrior = priorOf(pooled);
   for (const r of all) if (r.score >= 2) r.exp = expectOf(tradesByKey.get(r.key) ?? [], expPrior);
+  // Futures & options: contract per stock, live levels for both directions, short-side history for bearish setups.
+  const foMap = foContracts(master, today, (k) => rows.get(k)?.close);
+  const shortByKey = new Map<string, Trade[]>();
+  const pooledShort: Trade[] = [];
+  for (const r of all) {
+    const fo = foMap.get(r.key);
+    if (!fo) continue;
+    r.fo = fo;
+    const s = store.get(r.key);
+    if (!s) continue;
+    const c = dropPartial(s.candles, now);
+    if (!r.lv) {
+      const lv = liveLevels(c);
+      if (lv) r.lv = lv;
+    }
+    const t = shortTrades(c);
+    shortByKey.set(r.key, t);
+    pooledShort.push(...t);
+  }
+  for (const r of all) if (r.fo && r.score <= -2) r.expS = shortExpectation(shortByKey.get(r.key) ?? [], pooledShort);
+  log(`f&o: ${foMap.size} contracts, ${all.filter((r) => r.fo).length} in the scan, ${pooledShort.length} short-side trades`);
   const accuracy = expectationAccuracy(tradesByKey);
   if (accuracy) log(`expectation accuracy (out of sample, ${accuracy.n} signals): reached expected gain ${(accuracy.reachedGain * 100).toFixed(0)}%, by expected date ${(accuracy.reachedByDate * 100).toFixed(0)}%, median error ${accuracy.medianErrorPts} pts, top third ${accuracy.topThirdGain}% vs bottom third ${accuracy.bottomThirdGain}%`);
 

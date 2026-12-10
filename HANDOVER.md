@@ -62,6 +62,13 @@ Key verified Upstox facts: Analytics Token is read-only, 1 year, no static IP, e
 - MCP: `analyze_stock` works for any symbol (fetches 1200 days of candles and builds the plan when the snapshot has none); new `check_position`. Schema in `README.md`. Tests: `packages/mcp/test/consistency.test.ts`.
 - **Watch after deploy:** `analyze_stock`/`check_position` do about 30 ms of candle work per call (Node measurement), on top of the snapshot parse. If the Worker hits the free-plan CPU limit (error 1102 / "exceeded CPU"), move the deep analysis to the local stdio server or cache per key.
 
+## F&O tab (2026-12-10)
+
+- Pipeline: `foContracts` reads NSE_FO futures/options from the instrument master it already downloads: row `fo` = near/next lot and expiry, strike step near the money (odd strikes of adjusted series ignored). F&O rows also get `lv` (live score both ways) and, when bearish, `expS` from `shortTrades` (long rules on the mirrored series).
+- Core `fno.ts`: `foSetup` (side, stop, R:R, win, per-lot rupees, contract month, ATM strike), `shortStopOf`. Web `/fno` (Long / Short, filters, search). MCP `fno_setups` + `fno` block in `analyze_stock`.
+- **Needs the next daily pipeline run**: until then the snapshot has no `fo` and the tab says so.
+- Not shown: margin (exchange/broker) and option premiums (option quotes are not fetched).
+
 ## Immediate next steps
 1. Owner pushes latest commits; Pages redeploys.
 2. Owner runs Actions > Daily snapshot. Verify the pipeline against real data. Things to confirm and fix from logs: does batch quote `live_ohlc` hold the final daily bar after close (top-up path), are Upstox candles already split-adjusted (log lines `SYMBOL: gaps ... applied= skipped=`), ingest returns ok, `/api/health` `snapshotAsOf` set.

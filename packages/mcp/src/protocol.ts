@@ -10,7 +10,7 @@ const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
 const INSTRUCTIONS =
   'Read-only data from an Ichimoku swing-trading scanner for Indian equities (NSE/BSE), computed by the same functions as the web app ichimoku.hcubist.com. ' +
-  'Tools: market_overview (status, regime, breadth), find_setups (ranked setups), analyze_stock (full Ichimoku lines and cloud, score breakdown, trade plan with gates for any symbol, levels, events, history, news), check_position (P&L, distance to target/stop, historical odds of target before stop, suggested stops, exit conditions), compare_stocks, search_stocks, market_news. ' +
+  'Tools: market_overview (status, regime, breadth), find_setups (ranked setups), analyze_stock (full Ichimoku lines and cloud, score breakdown, trade plan with gates for any symbol, levels, events, history, news), fno_setups (F&O stocks, long and short, per-lot rupees), check_position (P&L, distance to target/stop, historical odds of target before stop, suggested stops, exit conditions), compare_stocks, search_stocks, market_news. ' +
   'today_pct is signed; negative means down from previous close (prev_close). ichimoku_score is whole points 0-7; score_points keeps a half point for moderate volume. Check as_of, market_status and price_is_live before quoting a price; null values come with a reason. ' +
   'Quote the numbers the tools return; never invent prices. Historical averages are not promises; the user makes every decision. Read-only: no orders.';
 

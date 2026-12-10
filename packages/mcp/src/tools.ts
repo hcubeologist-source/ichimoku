@@ -7,7 +7,7 @@
 import {
   addSessions, analyse, assessNews, bestSetupOrder, buildPlan, closeScoreBreakdown, dailyBasics, displayScore, dropPartial, edgeOf,
   hasHalfPoint, ichimokuDetail, isoIst, istDate, levelsOf, marketStatusOf, priceView, relevance, rvolOf, scoreBreakdown, setupMetrics,
-  setupStrength, signalHistory, stockTrades, stopOf, suggestedStops, targetBeforeStop, toBoardRow,
+  foSetup, setupStrength, signalHistory, stockTrades, stopOf, suggestedStops, targetBeforeStop, toBoardRow,
   type Candle, type EventCheck, type Evidence, type ExpectationAccuracy, type MarketStatus, type NewsCheck, type NewsItem, type Quote,
   type RegimeResult, type SnapshotRow, type TradePlan, type Trade,
 } from '@ichimoku/core';
@@ -275,6 +275,41 @@ function stockEvidenceOf(trades: readonly Trade[]): TradePlan['stockEvidence'] {
   };
 }
 
+/** F&O block for one stock at `price` (null fields with reasons; the same foSetup the web F&O tab uses). */
+function fnoView(r: SnapshotRow, price: number, planStopPct?: number) {
+  if (!r.fo) return { has_fno: false, reason: 'not in the NSE F&O list (or contracts not loaded yet by the daily run)' };
+  const f = foSetup(r, { price, planStopPct });
+  const base = { has_fno: true, near_expiry: r.fo.exp, near_lot: r.fo.lot, next_expiry: r.fo.nexp ?? null, next_lot: r.fo.nlot ?? null, strike_step: r.fo.step ?? null };
+  if (!f) return { ...base, side: null, reason: 'score between -2 and 2: no directional setup' };
+  return {
+    ...base,
+    side: f.side,
+    idea: f.side === 'long' ? 'long future, or buy an at-the-money call' : 'short future, or buy an at-the-money put',
+    expected_move_pct: f.upside == null ? null : f.side === 'short' ? -f.upside : f.upside,
+    expected_move_reason: f.upside == null ? 'no history for this direction yet (added by the daily run)' : null,
+    expected_by_date: f.expectedBy,
+    risk_to_stop_pct: f.risk,
+    stop_price: f.stop,
+    reward_to_risk: f.rr,
+    win_chance_pct: pct0(f.win),
+    win_chance_sample: f.n,
+    contract_expiry: f.expiry,
+    contract_note: f.expiryNote,
+    sessions_to_expiry: f.sessionsToExpiry,
+    lot: f.lot,
+    contract_value_rs: f.contractValue,
+    risk_per_lot_rs: f.riskPerLot,
+    reward_per_lot_rs: f.rewardPerLot,
+    atm_strike: f.atmStrike,
+    option_type: f.optionType,
+    margin_rs: null,
+    margin_reason: 'set by the exchange (SPAN + exposure) and the broker; not available from a read-only source',
+    option_premium: null,
+    option_premium_reason: 'option quotes are not fetched; check the option chain',
+    short_history_method: f.side === 'short' ? 'same desk rules replayed on the mirrored price series; equity-delivery charges (conservative for futures)' : null,
+  };
+}
+
 export const TOOLS: ToolDef[] = [
   {
     name: 'market_overview',
@@ -484,6 +519,7 @@ export const TOOLS: ToolDef[] = [
               return { title: n.title, source: n.source, date: new Date(n.ts).toISOString().slice(0, 10), url: n.url, risk_flag: n.severity, expected_impact: `${x.impact.toLowerCase()}${x.impact !== 'NEUTRAL' ? ` (${['', 'mild', 'moderate', 'strong'][x.strength]})` : ''}`, cues: x.reasons };
             })
           : nw.source === 'unavailable' ? 'News could not be read.' : 'No news in the last 7 days.',
+        fno: fnoView(r, pv.price, snapPlan?.stopPct),
         candles: candlesOut,
         chart: `${ds.siteUrl}/stock/${encodeURIComponent(r.key)}`,
         note: DISCLAIMER,
@@ -610,6 +646,54 @@ export const TOOLS: ToolDef[] = [
         atr_14: basics.atr14,
         ichimoku: { tenkan: det.tenkan, kijun: det.kijun, cloud_top: det.cloudTop, cloud_bottom: det.cloudBottom, price_vs_cloud: det.priceVsCloud, kijun_slope: det.kijunSlope, lines_as_of: det.linesAsOf },
         summary,
+        note: DISCLAIMER,
+      };
+    },
+  },
+  {
+    name: 'fno_setups',
+    title: 'F&O setups',
+    description:
+      'Stocks with NSE futures & options, split by direction: "long" (bullish score 2+: long future or ATM call) and "short" (bearish score -2 or less: short future or ATM put). ' +
+      'Each row: the stock fields of find_setups plus fno {side, expected_move_pct (negative for shorts) and expected_by_date, risk_to_stop_pct, stop_price, reward_to_risk, win_chance_pct, lot, contract_expiry, contract_value_rs, risk_per_lot_rs, reward_per_lot_rs, atm_strike, option_type}. ' +
+      'Same numbers as the web F&O tab. Margin and option premiums are not available (null with reason). ' + FIELDS_NOTE,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        side: { type: 'string', enum: ['long', 'short'], default: 'long' },
+        limit: { type: 'number', minimum: 1, maximum: 40, default: 15 },
+        confirmed_only: { type: 'boolean', default: true, description: 'Only setups whose conditions held on two closes' },
+        max_risk_per_lot_rs: { type: 'number', description: 'Optional cap on the rupee loss per lot at the stop' },
+      },
+      additionalProperties: false,
+    },
+    async run(ds, a) {
+      const s = await ds.snapshot();
+      const side = str(a.side, 'long') === 'short' ? 'short' : 'long';
+      const limit = Math.max(1, Math.min(40, Math.round(num(a.limit, 15))));
+      const cap = optNum(a.max_risk_per_lot_rs);
+      const plans = new Map((s.plans ?? []).map((p) => [p.key, p]));
+      const all = s.rows.filter((r) => r.fo);
+      if (!all.length) return { side, stocks: [], note: 'F&O contracts are added by the daily pipeline; none in this snapshot yet.' };
+      let pool = all.filter((r) => (side === 'long' ? r.score >= 2 : r.score <= -2));
+      if (bool(a.confirmed_only, true)) pool = pool.filter((r) => r.conf === (side === 'long' ? 1 : -1));
+      pool.sort((x, y) => Math.abs(y.score) - Math.abs(x.score) || y.turnoverCr - x.turnoverCr);
+      const ctx = await context(ds, pool.slice(0, 150).map((r) => r.key));
+      const items = pool.map((r) => {
+        const v = stockView(s, r, ctx, plans.get(r.key), ds);
+        const fno = fnoView(r, v.price, side === 'long' ? plans.get(r.key)?.stopPct : undefined) as ReturnType<typeof fnoView> & { reward_to_risk?: number | null; win_chance_pct?: number | null; risk_per_lot_rs?: number | null };
+        return { v, fno, strength: fno.reward_to_risk != null && fno.win_chance_pct != null ? fno.reward_to_risk * fno.win_chance_pct : -1 };
+      })
+        .filter((x) => cap == null || (x.fno.risk_per_lot_rs ?? Infinity) <= cap)
+        .sort((x, y) => Math.floor(Math.abs(y.v.score_points_at_last_close)) - Math.floor(Math.abs(x.v.score_points_at_last_close)) || y.strength - x.strength);
+      return {
+        side,
+        as_of: isoIst(ctx.now),
+        market_status: ctx.market,
+        fno_stocks: all.length,
+        matching: items.length,
+        stocks: items.slice(0, limit).map((x) => ({ ...publicView(x.v), fno: x.fno })),
+        how_to_read: `${FIELDS_NOTE} For shorts, the top-level upside/win fields are the long-side figures; use the fno block. Futures are leveraged and gaps can jump the stop.`,
         note: DISCLAIMER,
       };
     },
