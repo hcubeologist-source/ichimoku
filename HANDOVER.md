@@ -1,6 +1,6 @@
 # Handover: Ichimoku Scanner
 
-Read this first in a new session. Last updated: 2026-12-10.
+Read this first in a new session. Last updated: 2026-12-10 (evening).
 
 ## What this is
 Swing-trading decision-support desk for NSE/BSE equities on Ichimoku. Honest by design: no invented prices, no guaranteed returns, "No qualifying trade today" when nothing passes gates. The owner confirms every trade. Original brief: 14 sections (stack, Upstox, core engine, Trade Plan, scanner, news, trading, screens, perf, security, build order, acceptance). Phases are in `docs/PLAN.md`.
@@ -137,7 +137,7 @@ Key verified Upstox facts: Analytics Token is read-only, 1 year, no static IP, e
 1. Push.
 2. Create the admin login in the dashboard (SETUP.md, Accounts).
 3. Turn off "Allow new users to sign up".
-4. Add `SUPABASE_SECRET_KEY` to GitHub secrets.
+4. Add GitHub secrets `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (sb_secret_...), `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (see the evening section).
 5. Create Aveek's and Tanay's accounts from People.
 
 **Not verified.**
@@ -145,6 +145,16 @@ Key verified Upstox facts: Analytics Token is read-only, 1 year, no static IP, e
 - The alert job's PostgREST calls were tested against a fake, not the live project.
 
 **Advisor note.** `public.rls_auto_enable()` (created by Supabase, not this repo) is a security-definer function executable by anon and authenticated. Review it in the dashboard if you do not use it.
+
+## Fixes and polish, evening of 2026-12-10
+
+- **CSP:** `apps/web/public/_headers` `connect-src` now allows `https://*.supabase.co` and `wss://*.supabase.co`. Without it sign-in (`functions/v1/login`) was blocked.
+- **CSV import:** `parseAmount` (`core/holdings.ts`) strips every character except digits, `.` and `-`, so a rupee sign mangled to `?` (non-UTF-8 export) no longer gives "price missing".
+- **Stock search covers NSE and BSE:** `apps/web/public/symbols.json` (8.7k shares: NSE EQ/BE/BZ/SM/ST/SZ/IL, BSE share groups only, no bonds or G-secs) is built by `npm run symbols -w @ichimoku/pipeline` from the Upstox masters; `StockPicker` in `trade.tsx` merges it behind the scanned rows and also searches the BSE scrip code. Rebuild and commit it when new stocks list. CSV import still matches only scanned stocks.
+- **Portfolio cards match the owner's Google Sheet** ("Stock Investment Ledger", Active Portfolio tab; formulas read from it): capital invested = peak of running net money with trades sorted by date then **row order** (not buys first); cash from sales = peak - (buys - sells); absolute return = current value + cash from sales - capital; today % base = value now + today's sale money of held stocks - day P&L; XIRR closing flow = current value + cash from sales, no 30-day minimum. `order()` in holdings.ts now ties on `createdAt` then input order, and `useTradeMutations.add` stamps rows 1 ms apart so an import keeps row order. **Existing imported trades share one timestamp: delete and re-import them.** Test fixture mirrors the sheet (peak 74,862.35, cash from sales 35,134.35). **Open decision:** the sheet's XIRR double-counts sale proceeds (about 13,800%); the correct figure for the same data is about 190%. Ask the owner whether to keep the sheet's or the corrected formula.
+- **Score "4 vs 7" explained:** the snapshot is dated by the last completed bar (9 Dec); after the close, a quote from 10 Dec makes `toBoardRow` score today's finished bar live (`isNewSession`), so it reads 7 until the 17:00 daily snapshot publishes. `News.tsx` now uses the same live score. The Dashboard subtitle says when scores are provisional. At 22:16 IST the 17:00 Daily snapshot had still not published: check its Actions run.
+- **UI:** dark mode is true black (`index.css` tokens, theme-color `#000000`). Indices moved from the Dashboard into a thin ticker under the header (`IndexStrip.tsx`, arrows, green up / red down, VIX inverted). Dashboard blocks renamed for clarity: **Top buys now** (strict, ranked by win x R:R), **Full trade plans** (every gate passed, with entry/stop/targets), **Momentum starting** (earlier, looser screen).
+- **Push:** a VAPID key pair was generated. The public key is committed at `apps/web/public/vapid-public-key.txt` and `push.ts` falls back to it when the Worker has no `VAPID_PUBLIC_KEY`. The private key is only in the git-ignored `.secrets/vapid.env` on the owner's computer (`.secrets` and `.cache` are in `.gitignore`). Settings has a "Send test" button. **Push still sends nothing until the owner adds the GitHub Actions secrets** `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (the `sb_secret_...` key, not the publishable one). Not tested end to end.
 
 ## Immediate next steps
 1. Owner pushes latest commits; Pages redeploys. Then do the Supabase owner to-do above.
