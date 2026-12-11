@@ -1,4 +1,6 @@
 name: Push alerts
+# Backup only: the scheduled push alerts now run in Supabase (edge function push-alerts, started by pg_cron every 5
+# minutes, see supabase/functions/push-alerts). This workflow stays for manual runs and as a fallback.
 # Sends phone/desktop notifications while the browser is closed (see packages/pipeline/src/alerts.ts). People,
 # watchlists, trades, alert settings and push subscriptions are read from Supabase with SUPABASE_SECRET_KEY.
 # Every 10 minutes during NSE hours, Mon-Fri. GitHub may start scheduled runs several minutes late, so alerts can
@@ -6,9 +8,6 @@ name: Push alerts
 # so holidays and runs outside the session send no price alerts.
 # Cost: about 38 short runs a trading day (roughly 800 Actions minutes a month; free and unlimited on public repos).
 on:
-  schedule:
-    - cron: '45,55 3 * * 1-5' # 09:15, 09:25 IST
-    - cron: '*/10 4-9 * * 1-5' # 09:30 - 15:20 IST
   workflow_dispatch:
 
 concurrency:

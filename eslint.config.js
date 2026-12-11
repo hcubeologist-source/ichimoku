@@ -2,7 +2,7 @@ import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['**/dist/**', '**/node_modules/**', '**/.wrangler/**', 'coverage/**', '.cache/**', '.secrets/**'] },
+  { ignores: ['**/dist/**', '**/node_modules/**', '**/.wrangler/**', 'coverage/**', '.cache/**', '.secrets/**', 'supabase/functions/**'] },
   js.configs.recommended,
   { files: ['tools/**/*.mjs'], languageOptions: { globals: { URL: 'readonly', console: 'readonly', process: 'readonly' } } },
   ...tseslint.configs.recommended,

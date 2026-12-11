@@ -1,0 +1,95 @@
+/**
+ * Push alerts as a Supabase Edge Function (Deno), started by pg_cron every 5 minutes during market hours.
+ * Same logic as the GitHub job (`runAlerts`), different host: it reads people, watchlists, trades, preferences and push
+ * subscriptions straight from the database, takes prices and the scanner snapshot from the public site API, and sends a
+ * Web Push to EVERY subscribed device of each person. Built into supabase/functions/push-alerts/index.ts by
+ * `npm run build:edge` (esbuild), so it needs no Upstox token.
+ *
+ * Secrets live in Supabase Vault and are read through public.push_secrets() (service role only):
+ * vapid_private_key (owner adds it), vapid_public_key, vapid_subject, cron_secret (checked on every call).
+ */
+import { sendPush } from '@ichimoku/core/webpush';
+import { runAlerts, supabaseStore, type RawQuote, type Snapshot } from './alerts';
+import { Supabase, authHeaders } from './supabase';
+
+declare const Deno: { env: { get(k: string): string | undefined }; serve(h: (r: Request) => Response | Promise<Response>): void };
+
+const SITE = 'https://ichimoku.hcubist.com';
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const get = async <T>(path: string): Promise<T> => {
+  const r = await fetch(`${SITE}${path}`, { headers: { accept: 'application/json' } });
+  if (!r.ok) throw new Error(`${path}: ${r.status}`);
+  return (await r.json()) as T;
+};
+
+Deno.serve(async (req) => {
+  const url = Deno.env.get('SUPABASE_URL') ?? '';
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+  if (!url || !key) return json({ error: 'no_service_key' }, 500);
+
+  let secrets: Record<string, string> = {};
+  try {
+    const r = await fetch(`${url}/rest/v1/rpc/push_secrets`, { method: 'POST', headers: { ...authHeaders(key), 'content-type': 'application/json' }, body: '{}' });
+    if (r.ok) secrets = (await r.json()) as Record<string, string>;
+  } catch {
+    /* handled below */
+  }
+  if (!secrets.cron_secret || req.headers.get('x-cron-secret') !== secrets.cron_secret) return json({ error: 'unauthorized' }, 401);
+  const body = (await req.json().catch(() => ({}))) as { setupsOnly?: boolean; dry?: boolean };
+  // Without the sending key an alert would be recorded as "told" and never pushed, so do nothing at all (a dry run
+  // writes and sends nothing, so it may run before the key is added).
+  if (!body.dry && (!secrets.vapid_private_key || !secrets.vapid_public_key)) return json({ error: 'vapid_missing' }, 412);
+  const vapid = { publicKey: secrets.vapid_public_key ?? '', privateKey: secrets.vapid_private_key ?? '', subject: secrets.vapid_subject || SITE };
+  const db = new Supabase({ url, key });
+  const store = supabaseStore(db);
+  const logs: string[] = [];
+
+  let all: Map<string, RawQuote> | null = null;
+  const loadAll = async () => {
+    const a = await get<{ keys: string[]; q: (number | null)[][] }>('/api/market/quotes/all');
+    const m = new Map<string, RawQuote>();
+    a.keys.forEach((k, i) => {
+      const [ltp, pc, o, h, l, v] = a.q[i]!;
+      if (ltp && ltp > 0) m.set(k, { key: k, ltp, prevClose: pc ?? null, live: { open: o ?? 0, high: h ?? 0, low: l ?? 0, volume: v ?? 0 } });
+    });
+    return m;
+  };
+
+  try {
+    const result = await runAlerts({
+      ...store,
+      // A dry run reads and plans but writes nothing and sends nothing.
+      ...(body.dry ? { notify: async () => [], saveStates: async () => {}, subsOk: async () => {}, removeSubs: async () => {} } : {}),
+      snapshot: () => get<Snapshot>('/api/scanner/snapshot'),
+      marketOpen: async () => (await get<{ open: boolean }>('/api/market/status')).open === true,
+      ohlc: async (keys) => {
+        all ??= await loadAll();
+        const out: RawQuote[] = [];
+        const miss: string[] = [];
+        for (const k of keys) {
+          const q = all.get(k);
+          if (q) out.push(q);
+          else miss.push(k);
+        }
+        // Stocks outside the scan universe (a held ETF or BSE share): the per-key endpoint.
+        for (let i = 0; i < miss.length; i += 100) {
+          try {
+            const r = await get<{ quotes: { key: string; ltp: number; prevClose: number | null; open: number | null; high: number | null; low: number | null; volume: number | null }[] }>(`/api/market/quotes?keys=${miss.slice(i, i + 100).map(encodeURIComponent).join(',')}`);
+            for (const q of r.quotes) if (q.ltp > 0) out.push({ key: q.key, ltp: q.ltp, prevClose: q.prevClose, live: { open: q.open ?? 0, high: q.high ?? 0, low: q.low ?? 0, volume: q.volume ?? 0 } });
+          } catch (e) {
+            logs.push(`extra quotes failed: ${(e as Error).message}`);
+          }
+        }
+        return out;
+      },
+      send: (sub, msg) => sendPush(sub, msg, vapid),
+      now: Date.now,
+      log: (s) => logs.push(s),
+      setupsOnly: !!body.setupsOnly,
+    });
+    return json({ ok: true, dry: !!body.dry, ...result, logs });
+  } catch (e) {
+    return json({ ok: false, error: (e as Error).message, logs }, 500);
+  }
+});

@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { enablePush, pushState } from './push';
 import { Button, Icons, cx } from './ui';
 
 /** The browser's install offer (Chrome, Edge, Android, desktop). It fires once, early, so it is captured at load. */
@@ -125,6 +126,46 @@ export function InstallPrompt({ ready }: { ready: boolean }) {
         <div className="mt-3 flex justify-end gap-2">
           <Button onClick={() => close(14)}>Not now</Button>
           {i.canPrompt ? <Button variant="primary" onClick={async () => { if (await i.install()) setOpen(false); else close(14); }}>Install</Button> : <Button variant="primary" onClick={() => close(60)}>Got it</Button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const PUSH_SNOOZE = 'ichimoku-push-snooze';
+
+/**
+ * Every device a person signs in on can get their alerts: once per device, offer to turn push on (the browser needs a
+ * tap to grant permission). Shown only where push works and has not been decided, and not while the install sheet is up.
+ */
+export function PushPrompt({ ready }: { ready: boolean }) {
+  const i = useInstall();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!ready || Date.now() < Number(localStorage.getItem(PUSH_SNOOZE) ?? 0)) return;
+    let alive = true;
+    const t = setTimeout(async () => {
+      if ((await pushState()) === 'off' && alive) setOpen(true);
+    }, 12_000);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [ready]);
+  if (!open || i.available) return null;
+  const close = (days: number) => {
+    localStorage.setItem(PUSH_SNOOZE, String(Date.now() + days * 86_400_000));
+    setOpen(false);
+  };
+  return (
+    <div className="fixed inset-x-0 bottom-0 z-[55] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:inset-x-auto sm:bottom-4 sm:right-4 sm:w-96 sm:p-0">
+      <div role="dialog" aria-label="Turn on alerts" className="rounded-xl border border-line bg-surface p-4 shadow-2xl">
+        <h3 className="text-[15px] font-semibold">Get alerts on this device</h3>
+        <p className="mt-0.5 text-sm text-muted">Your watchlist, holdings and market momentum, even when the app is closed. Every device you sign in on can be turned on.</p>
+        <div className="mt-3 flex justify-end gap-2">
+          <Button onClick={() => close(14)}>Not now</Button>
+          <Button variant="primary" disabled={busy} onClick={async () => { setBusy(true); const r = await enablePush(); setBusy(false); close(r === 'on' ? 3650 : 14); }}>{busy ? 'Turning on' : 'Turn on'}</Button>
         </div>
       </div>
     </div>

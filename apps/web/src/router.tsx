@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Outlet, createRootRoute, createRoute, createRouter, lazyRouteComponent, useNavigate, useRouterState } from '@tanstack/react-router';
-import { InstallButton, InstallPrompt } from './install';
+import { InstallButton, InstallPrompt, PushPrompt } from './install';
 import { AdminOnly, DataBanner, ModeBadge, ReconnectBanner } from './components';
 import { IndexStrip } from './IndexStrip';
 import { useMarket, useSnapshot } from './data';
@@ -262,6 +262,7 @@ function Shell() {
         </main>
         <AlertEngine />
         <InstallPrompt ready={!!session} />
+        <PushPrompt ready={!!session} />
         <nav aria-label="Primary mobile" className="grid shrink-0 grid-cols-5 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden">
           {MOBILE.map((to) => {
             const n = all.find((x) => x.to === to)!;
