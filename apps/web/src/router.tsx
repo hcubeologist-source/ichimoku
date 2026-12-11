@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Outlet, createRootRoute, createRoute, createRouter, lazyRouteComponent, useNavigate, useRouterState } from '@tanstack/react-router';
+import { InstallButton, InstallPrompt } from './install';
 import { AdminOnly, DataBanner, ModeBadge, ReconnectBanner } from './components';
 import { IndexStrip } from './IndexStrip';
 import { useMarket, useSnapshot } from './data';
@@ -196,6 +197,7 @@ function Drawer({ onClose }: { onClose: () => void }) {
             <span className="text-sm text-muted">{profile ? <><b className="font-semibold text-fg">{profile.display_name}</b> · {profile.role === 'admin' ? 'Admin' : 'Member'}</> : 'Theme'}</span>
             <div className="flex items-center gap-1"><AdminOnly><ModeBadge /></AdminOnly><ThemeButton /></div>
           </div>
+          <InstallButton className="w-full justify-center !min-h-11 text-sm" />
           {profile && <button type="button" onClick={async () => { onClose(); await forgetPush(); stopUserSync(true); await signOut(); }} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-line text-sm font-semibold text-bear">{Icons.logout}Sign out</button>}
           <p className="text-[11px] leading-snug text-muted">Decision support only. You confirm every trade. Not investment advice.</p>
         </div>
@@ -245,6 +247,7 @@ function Shell() {
             <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1.5">
               <MarketPill />
               <span className="hidden sm:block"><ThemeButton /></span>
+              <InstallButton className="hidden sm:inline-flex" />
               <Bell />
               <UserMenu />
             </div>
@@ -258,6 +261,7 @@ function Shell() {
           <div className="mx-auto w-full max-w-[1400px] px-3 py-4 sm:px-6 sm:py-6"><Outlet /></div>
         </main>
         <AlertEngine />
+        <InstallPrompt ready={!!session} />
         <nav aria-label="Primary mobile" className="grid shrink-0 grid-cols-5 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden">
           {MOBILE.map((to) => {
             const n = all.find((x) => x.to === to)!;
