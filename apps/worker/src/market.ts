@@ -307,7 +307,9 @@ async function quotesFor(c: Ctx, api: Api, keys: string[]) {
   const votes = new Map<string, number>();
   for (const q of raw) {
     const t = q.live?.ts;
-    if (!q.key.includes('_INDEX|') && typeof t === 'number' && t > 0) {
+    // Only a plausible epoch-ms stamp (within the last 10 days, at most a day ahead) is trusted: a value in another
+    // unit would make istDate throw and take the whole quote response down with it.
+    if (!q.key.includes('_INDEX|') && typeof t === 'number' && Number.isFinite(t) && t > now - 10 * 86_400_000 && t < now + 86_400_000) {
       const d = istDate(t);
       votes.set(d, (votes.get(d) ?? 0) + 1);
     }
