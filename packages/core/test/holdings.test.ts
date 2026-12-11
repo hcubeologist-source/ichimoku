@@ -28,10 +28,12 @@ describe('holdings (average cost, as the investment sheet)', () => {
     expect(h.status).toBe('OPEN');
   });
 
-  it('flags a sell larger than the holding and ignores the extra', () => {
+  it('a sell larger than the holding closes it and goes short with the rest (flagged for a second look)', () => {
     const h = holdingsOf([t({ symbol: 'X', side: 'buy', qty: 5, price: 10, date: '2026-01-01' }), t({ symbol: 'X', side: 'sell', qty: 8, price: 12, date: '2026-01-02' })])[0]!;
     expect(h.oversold).toBe(true);
     expect(h.realized).toBeCloseTo(10);
+    expect(h.qty).toBe(-3);
+    expect(h.avg).toBeCloseTo(12);
   });
 
   it('summary: capital invested is peak money in; cash from sales is what came back', () => {
@@ -239,5 +241,45 @@ describe('intraday and short sells', () => {
     expect(h!.qty).toBe(6);
     expect(h!.invested).toBe(606);
     expect(h!.realized).toBeCloseTo(4 * 10 - 4 - 4, 6);
+  });
+});
+
+describe('open short positions', () => {
+  const T = (side: 'buy' | 'sell', qty: number, price: number, date: string, extra = {}) => ({ book: 'real' as const, key: 'NSE_EQ|S', symbol: 'S', side, qty, price, date, ...extra });
+
+  it('shows negative quantity and loses when the price rises, gains when it falls', () => {
+    const hs = holdingsOf([T('sell', 400, 100, '2026-12-01', { target: 95, stop: 104 })], '2026-12-02');
+    const h = hs[0]!;
+    expect(h.qty).toBe(-400);
+    expect(h.avg).toBe(100);
+    expect(h.status).toBe('OPEN');
+    expect(h.target).toBe(95);
+    expect(h.stop).toBe(104);
+    const up = valueHoldings(hs, () => ({ ltp: 103, prevClose: 102 }))[0]!;
+    expect(up.unrealized).toBe(-1200);
+    expect(up.unrealizedPct).toBeCloseTo(-3, 6);
+    expect(up.dayPnl).toBe(-400);
+    const down = valueHoldings(hs, () => ({ ltp: 96, prevClose: 98 }))[0]!;
+    expect(down.unrealized).toBe(1600);
+    expect(down.unrealizedPct).toBeCloseTo(4, 6);
+  });
+
+  it('buying back books profit below the sell price and keeps the rest short; capital is untouched', () => {
+    const txns = [T('sell', 400, 100, '2026-12-01'), T('buy', 150, 96, '2026-12-02')];
+    const [h] = holdingsOf(txns, '2026-12-03');
+    expect(h!.qty).toBe(-250);
+    expect(h!.realized).toBe(600);
+    const s = summarize(txns, valueHoldings([h!], () => ({ ltp: 98, prevClose: 98 })), '2026-12-03');
+    expect(s.capitalInvested).toBe(0);
+    expect(s.realized).toBe(600);
+    expect(s.unrealized).toBe(500);
+    expect(s.absoluteReturn).toBe(1100);
+  });
+
+  it('a buy larger than the short covers it and the rest becomes a normal holding', () => {
+    const [h] = holdingsOf([T('sell', 10, 100, '2026-12-01'), T('buy', 15, 90, '2026-12-02')], '2026-12-03');
+    expect(h!.qty).toBe(5);
+    expect(h!.realized).toBe(100);
+    expect(h!.avg).toBe(90);
   });
 });

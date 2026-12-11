@@ -116,7 +116,7 @@ export function StockPicker({ value, onPick, autoFocus }: { value: Picked | null
 function LevelInput({ value, onChange, mode, onMode }: { value: string; onChange: (v: string) => void; mode: 'abs' | 'pct'; onMode: (m: 'abs' | 'pct') => void }) {
   return (
     <div className="flex gap-2">
-      <input inputMode="decimal" value={value} onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, ''))} className={cx(inputCls, 'min-w-0')} placeholder="—" />
+      <input inputMode="decimal" value={value} onChange={(e) => onChange(e.target.value.replace(/[^\d.-]/g, '').replace(/(?!^)-/g, ''))} className={cx(inputCls, 'min-w-0')} placeholder="—" />
       <div className="grid shrink-0 grid-cols-2 gap-0.5 rounded-lg border border-line bg-surface2 p-0.5">
         {([['abs', '₹'], ['pct', '%']] as const).map(([m, t]) => (
           <button key={m} type="button" aria-label={m === 'abs' ? 'Enter as a price' : 'Enter as a percent'} aria-pressed={mode === m} onClick={() => onMode(m)} className={cx('min-h-8 min-w-8 rounded-md px-2 text-xs font-semibold', mode === m ? 'bg-surface text-fg shadow-sm' : 'text-muted')}>{t}</button>
@@ -149,31 +149,41 @@ export function TradeDialog({ book, onClose, initial, held }: { book: Book; onCl
   const price = usesLive ? ltp : Number(manual);
   const q = Number(qty);
   const pos = stock && held ? held(stock.key, stock.sym) : undefined;
-  const openQty = pos?.status === 'OPEN' ? pos.qty : 0;
+  const openQty = pos?.status === 'OPEN' && pos.qty > 0 ? pos.qty : 0;
+  const shortQty = pos?.status === 'OPEN' && pos.qty < 0 ? -pos.qty : 0;
+  /** This sell opens (or adds to) a short: more shares sold than held, and the person said so (or is already short). */
+  const opensShort = side === 'sell' && q > openQty + 1e-9 && (short || shortQty > 0);
+  /** Targets and stops make sense on a new buy and on a short sale, not when closing something. */
+  const coversShort = side === 'buy' && shortQty > 0;
+  const wantsLevels = (side === 'buy' && !coversShort) || opensShort;
   const value = q > 0 && price > 0 ? q * price : null;
   /** Entered target / stop as a price: either typed as one, or a percent from the entry price (+ for target, - for stop). */
   const level = (raw: string, mode: 'abs' | 'pct', sign: 1 | -1): number | null => {
-    const n = Number(raw);
+    const n = Math.abs(Number(raw));
     if (!(n > 0)) return null;
     if (mode === 'abs') return n;
     return price > 0 ? Math.round(price * (1 + (sign * n) / 100) * 100) / 100 : null;
   };
-  const targetPx = level(target, targetMode, 1);
-  const stopPx = level(stop, stopMode, -1);
+  // A long profits above the entry and is stopped below it; a short is the mirror image (a minus sign typed is accepted and means the same).
+  const dir = opensShort ? -1 : 1;
+  const targetPx = level(target, targetMode, dir);
+  const stopPx = level(stop, stopMode, (-dir) as 1 | -1);
 
   const submit = async () => {
     setErr(null);
     if (!stock) return setErr('Pick a stock.');
     if (!(q > 0)) return setErr('Enter a quantity above 0.');
     if (!(price > 0)) return setErr(priceMode === 'live' ? 'No live price right now: switch to a manual price.' : 'Enter a price above 0.');
-    if (side === 'sell' && q > openQty + 1e-9 && !short) return setErr(openQty ? `You hold ${openQty} ${stock.sym}: you cannot sell ${q}. For an intraday short sell, tick the box below.` : `You hold no ${stock.sym} in ${book === 'real' ? 'your portfolio' : 'paper trades'}. For an intraday short sell, tick the box below.`);
+    if (side === 'sell' && q > openQty + 1e-9 && !short && !shortQty) return setErr(openQty ? `You hold ${openQty} ${stock.sym}: you cannot sell ${q}. For an intraday short sell, tick the box below.` : `You hold no ${stock.sym} in ${book === 'real' ? 'your portfolio' : 'paper trades'}. For an intraday short sell, tick the box below.`);
     if (date > todayIst()) return setErr('The date cannot be in the future.');
-    if (side === 'buy' && targetPx != null && targetPx <= price) return setErr('The target must be above your buy price.');
-    if (side === 'buy' && stopPx != null && stopPx >= price) return setErr('The stop loss must be below your buy price.');
+    if (wantsLevels && !opensShort && targetPx != null && targetPx <= price) return setErr('The target must be above your buy price.');
+    if (wantsLevels && !opensShort && stopPx != null && stopPx >= price) return setErr('The stop loss must be below your buy price.');
+    if (opensShort && targetPx != null && targetPx >= price) return setErr('For a short sell the target (your profit level) must be below the sell price.');
+    if (opensShort && stopPx != null && stopPx <= price) return setErr('For a short sell the stop loss must be above the sell price.');
     const t: NewTrade = {
       book, instrument_key: stock.key, symbol: stock.sym, name: stock.name, exchange: stock.ex, side, qty: q, price: Math.round(price * 100) / 100,
       price_source: usesLive ? 'live' : 'manual', traded_on: date,
-      target: side === 'buy' ? targetPx : null, stop: side === 'buy' ? stopPx : null, note: note.trim() || null,
+      target: wantsLevels ? targetPx : null, stop: wantsLevels ? stopPx : null, note: note.trim() || null,
     };
     try {
       await add.mutateAsync([t]);
@@ -184,8 +194,8 @@ export function TradeDialog({ book, onClose, initial, held }: { book: Book; onCl
   };
 
   return (
-    <Modal title={`${side === 'buy' ? 'Buy' : 'Sell'}${stock ? ` ${stock.sym}` : ''} · ${book === 'real' ? 'Portfolio' : 'Paper trade'}`} sub={book === 'paper' ? 'Simulated: nothing is sent to a broker.' : 'Record a trade you made with your broker.'} onClose={onClose}
-      footer={<><Button onClick={onClose}>Cancel</Button><Button variant={side === 'buy' ? 'primary' : 'danger'} onClick={() => void submit()} disabled={add.isPending}>{add.isPending ? 'Saving' : side === 'buy' ? 'Save buy' : 'Save sell'}</Button></>}>
+    <Modal title={`${side === 'buy' ? (coversShort ? 'Buy back' : 'Buy') : opensShort ? 'Short sell' : 'Sell'}${stock ? ` ${stock.sym}` : ''} · ${book === 'real' ? 'Portfolio' : 'Paper trade'}`} sub={book === 'paper' ? 'Simulated: nothing is sent to a broker.' : 'Record a trade you made with your broker.'} onClose={onClose}
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant={side === 'buy' ? 'primary' : 'danger'} onClick={() => void submit()} disabled={add.isPending}>{add.isPending ? 'Saving' : side === 'buy' ? (coversShort ? 'Save buy back' : 'Save buy') : opensShort ? 'Save short sell' : 'Save sell'}</Button></>}>
       <div className="space-y-4">
         <div className="grid grid-cols-2 gap-1 rounded-lg border border-line bg-surface2 p-1">
           {(['buy', 'sell'] as const).map((s) => (
@@ -194,10 +204,11 @@ export function TradeDialog({ book, onClose, initial, held }: { book: Book; onCl
         </div>
         <Field label="Stock"><StockPicker value={stock} onPick={setStock} autoFocus={!stock} /></Field>
         {stock && openQty > 0 && <p className="-mt-2 text-xs text-muted">You hold <b className="text-fg">{openQty}</b> at an average of {rupees(pos!.avg)}.{side === 'sell' && <button type="button" className="ml-2 font-semibold text-accent" onClick={() => setQty(String(openQty))}>Sell all</button>}</p>}
-        {side === 'sell' && stock && q > openQty + 1e-9 && (
+        {stock && shortQty > 0 && <p className="-mt-2 text-xs text-muted">You are <b className="text-bear">short {shortQty}</b> at an average sell price of {rupees(pos!.avg)}: you gain when the price falls below it and lose when it rises.{side === 'buy' && <button type="button" className="ml-2 font-semibold text-accent" onClick={() => setQty(String(shortQty))}>Buy back all</button>}</p>}
+        {side === 'sell' && stock && q > openQty + 1e-9 && !shortQty && (
           <label className="-mt-2 flex items-start gap-2 text-xs text-muted">
             <input type="checkbox" checked={short} onChange={(e) => setShort(e.target.checked)} className="mt-0.5 size-4 accent-[var(--accent)]" />
-            <span><b className="text-fg">Intraday short sell.</b> You sold first and buy back the same day. Add the buy afterwards with the same date: the pair is counted as profit or loss only, never as capital invested.</span>
+            <span><b className="text-fg">Short sell.</b> You sell first and buy back later (usually the same day). It shows in your holdings as a negative quantity: a fall in price is a profit, a rise is a loss. Bought back the same day, it counts as profit or loss only, never as capital invested.</span>
           </label>
         )}
         <div className="grid grid-cols-2 gap-3">
@@ -218,12 +229,12 @@ export function TradeDialog({ book, onClose, initial, held }: { book: Book; onCl
             )}
           </div>
         </Field>
-        {side === 'buy' && (
+        {wantsLevels && (
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Target (optional)" hint={targetMode === 'pct' ? (targetPx ? `Alert at ${rupees(targetPx)}` : 'Percent above your buy price.') : 'Alert when reached.'}>
+            <Field label="Target (optional)" hint={targetMode === 'pct' ? (targetPx ? `Alert at ${rupees(targetPx)}` : opensShort ? 'Percent below your sell price (−1 and 1 mean the same).' : 'Percent above your buy price.') : opensShort ? 'Alert when the price falls to this.' : 'Alert when reached.'}>
               <LevelInput value={target} onChange={setTarget} mode={targetMode} onMode={setTargetMode} />
             </Field>
-            <Field label="Stop loss (optional)" hint={stopMode === 'pct' ? (stopPx ? `Alert at ${rupees(stopPx)}` : 'Percent below your buy price.') : 'Alert when hit.'}>
+            <Field label="Stop loss (optional)" hint={stopMode === 'pct' ? (stopPx ? `Alert at ${rupees(stopPx)}` : opensShort ? 'Percent above your sell price.' : 'Percent below your buy price.') : opensShort ? 'Alert when the price rises to this.' : 'Alert when hit.'}>
               <LevelInput value={stop} onChange={setStop} mode={stopMode} onMode={setStopMode} />
             </Field>
           </div>

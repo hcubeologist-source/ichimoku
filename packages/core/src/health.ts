@@ -35,7 +35,7 @@ export interface Health {
 /** Kijun price from a % distance. */
 const kijunFrom = (price: number, pct: number | null | undefined) => (pct == null || !Number.isFinite(pct) || pct <= -100 ? null : price / (1 + pct / 100));
 
-export function healthOf(b: BoardRow, ctx: { peak?: number | null; stop?: number | null } = {}): Health {
+export function healthOf(b: BoardRow, ctx: { peak?: number | null; stop?: number | null; short?: boolean } = {}): Health {
   const r = b.row;
   const closeScore = displayScore(r.score);
   const score = b.now ? displayScore(b.now.score) : closeScore;
@@ -43,6 +43,7 @@ export function healthOf(b: BoardRow, ctx: { peak?: number | null; stop?: number
   const kijunPctNow = b.now?.kijunPct ?? r.kijunPct;
   const kijun = kijunFrom(b.ltp, kijunPctNow);
   const reasons: string[] = [];
+  if (ctx.short) return shortHealth(b, ctx, { score, closeScore, cloudNow, kijunPctNow, kijun });
   const peak = Math.max(ctx.peak ?? score, score);
 
   const exit: string[] = [];
@@ -64,6 +65,34 @@ export function healthOf(b: BoardRow, ctx: { peak?: number | null; stop?: number
   }
   reasons.push(`score ${score} of 7`);
   return { level: 'OK', score, closeScore, reasons, kijun };
+}
+
+/**
+ * Health of a short position: the same ladder mirrored. A falling stock is healthy for the short, a rising one is not.
+ * The score in the result is the bearish score (-score), so "higher is better" holds and the peak logic is unchanged.
+ */
+function shortHealth(b: BoardRow, ctx: { peak?: number | null; stop?: number | null }, m: { score: number; closeScore: number; cloudNow: string; kijunPctNow: number; kijun: number | null }): Health {
+  const r = b.row;
+  const score = -m.score;
+  const closeScore = -m.closeScore;
+  const peak = Math.max(ctx.peak ?? score, score);
+  const base = { score, closeScore, kijun: m.kijun };
+
+  const exit: string[] = [];
+  if (ctx.stop && b.ltp > 0 && b.ltp >= ctx.stop) exit.push(`price ₹${b.ltp.toFixed(2)} at or above your stop ₹${ctx.stop.toFixed(2)}`);
+  if (r.date && r.cloud === 'ABOVE') exit.push('closed above the Ichimoku cloud');
+  if (r.conf === 1) exit.push('bullish trend confirmed on two closes');
+  if (exit.length) return { level: 'EXIT', reasons: exit, ...base };
+
+  const weak: string[] = [];
+  if (score <= 4) weak.push(`bearish score ${score} of 7`);
+  if (peak - score >= 2) weak.push(`bearish score down from ${peak} to ${score}`);
+  if (r.date && r.kijunPct > 0) weak.push('closed above Kijun');
+  if (b.now && m.cloudNow !== 'BELOW' && r.cloud === 'BELOW') weak.push(`price back ${m.cloudNow === 'ABOVE' ? 'above' : 'inside'} the cloud today`);
+  if (weak.length) return { level: 'WEAK', reasons: weak, ...base };
+
+  if (score >= 6 && m.cloudNow === 'BELOW' && m.kijunPctNow <= 0) return { level: 'STRONG', reasons: [`bearish score ${score} of 7, below cloud and Kijun`], ...base };
+  return { level: 'OK', reasons: [`bearish score ${score} of 7`], ...base };
 }
 
 export interface HealthState {
@@ -133,12 +162,33 @@ export function relevanceOf(kind: PersonalKind, s: MyStock): number {
   return Math.max(0, Math.min(100, Math.round(r)));
 }
 
+function shortAction(kind: PersonalKind, pnl: number | null | undefined, trail: string | null): string {
+  switch (kind) {
+    case 'stop':
+      return 'Buy back as planned: the stop is there to cap this loss.';
+    case 'exit':
+      return pnl != null && pnl > 0 ? `Book the profit (${pc(pnl)}): buy back, or keep at most a small part with a stop at ${trail ?? 'today\'s high'}.` : `Buy back or cut size: the fall behind the short has turned${pnl != null ? ` (position ${pc(pnl)})` : ''}.`;
+    case 'weak':
+      return trail ? `Do not add. Tighten the stop to Kijun at ${trail}; buy back if it closes above.` : 'Do not add. Tighten the stop and buy back on a close above Kijun.';
+    case 'target':
+      return 'Buy back at least half here and trail the rest with the stop at your entry or Kijun.';
+    case 'strong':
+      return trail ? `Hold the short. Trail the stop down to Kijun at ${trail}.` : 'Hold the short and let the fall run.';
+    case 'momentum':
+      return 'This momentum is upwards: it works against your short. Check the stop.';
+    case 'day':
+      return 'Check the position: big moves often retrace part of the day.';
+  }
+}
+
 /** The ideal next step, in plain words, for what the person has in the stock. */
 export function actionFor(kind: PersonalKind, s: MyStock, h: Health): string {
   const pos = s.real ?? s.paper;
   const owned = !!pos && pos.status === 'OPEN';
+  const short = owned && pos!.qty < 0;
   const pnl = pos?.unrealizedPct;
-  const trail = h.kijun && h.kijun < s.b.ltp ? rs(h.kijun) : null;
+  const trail = h.kijun && (short ? h.kijun > s.b.ltp : h.kijun < s.b.ltp) ? rs(h.kijun) : null;
+  if (short) return shortAction(kind, pnl, trail);
   const plan = stopOf(s.b.row, s.b.ltp);
   const m = setupMetrics(s.b.row, { price: s.b.ltp });
   switch (kind) {
@@ -186,18 +236,19 @@ export function personalAlerts(
     if (!(s.b.ltp > 0) || !r.date) continue;
     const pos = s.real?.status === 'OPEN' ? s.real : s.paper?.status === 'OPEN' ? s.paper : undefined;
     const prev = states.get(r.key) ?? null;
-    const h = healthOf(s.b, { peak: prev?.peak, stop: pos?.stop });
+    const short = !!pos && pos.qty < 0;
+    const h = healthOf(s.b, { peak: prev?.peak, stop: pos?.stop, short });
     health.set(r.key, h);
     const { state, event } = nextHealth(prev, h, { position: !!pos });
     next.set(r.key, state);
     const push = (kind: PersonalKind, title: string, text: string) =>
       out.push({ id: `${kind}:${r.key}:${day}`, key: r.key, sym: r.sym, kind, severity: SEVERITY[kind], relevance: relevanceOf(kind, s), title, text, action: actionFor(kind, s, h) });
     const where = s.real?.status === 'OPEN' ? 'In your portfolio' : s.paper?.status === 'OPEN' ? 'Paper trade' : 'Watchlist';
-    if (pos?.stop && s.b.ltp <= pos.stop) push('stop', `${r.sym} hit your stop`, `${where}: ${rs(s.b.ltp)} vs stop ${rs(pos.stop)}.`);
-    else if (event === 'EXIT') push('exit', `${r.sym}: exit signal`, `${where}: ${h.reasons.join('; ')}. Score ${h.score} of 7.`);
+    if (pos?.stop && (short ? s.b.ltp >= pos.stop : s.b.ltp <= pos.stop)) push('stop', `${r.sym} hit your stop`, `${where}: ${rs(s.b.ltp)} vs stop ${rs(pos.stop)}.`);
+    else if (event === 'EXIT') push('exit', `${r.sym}: ${short ? 'cover signal' : 'exit signal'}`, `${where}: ${h.reasons.join('; ')}.${short ? '' : ` Score ${h.score} of 7.`}`);
     else if (event === 'WEAK') push('weak', `${r.sym} is weakening`, `${where}: ${h.reasons.join('; ')}.`);
     else if (event === 'STRONG') push('strong', `${r.sym} turned strong`, `${where}: ${h.reasons.join('; ')}.`);
-    if (pos?.target && s.b.ltp >= pos.target) push('target', `${r.sym} reached your target`, `${where}: ${rs(s.b.ltp)} vs target ${rs(pos.target)}${pos.unrealizedPct != null ? `, position ${pc(pos.unrealizedPct)}` : ''}.`);
+    if (pos?.target && (short ? s.b.ltp <= pos.target : s.b.ltp >= pos.target)) push('target', `${r.sym} reached your target`, `${where}: ${rs(s.b.ltp)} vs target ${rs(pos.target)}${pos.unrealizedPct != null ? `, position ${pc(pos.unrealizedPct)}` : ''}.`);
   }
   out.sort((a, b) => b.relevance - a.relevance);
   return { alerts: out, states: next, health };

@@ -38,7 +38,7 @@ export function Book({ book }: { book: BookId }) {
 
   const enriched = useMemo(() => v.positions.map((p) => {
     const b = p.key ? v.board.get(p.key) : undefined;
-    const h = b && b.row.date ? healthOf(b, { stop: p.stop }) : null;
+    const h = b && b.row.date ? healthOf(b, { stop: p.stop, short: p.qty < 0 }) : null;
     const step = b && h ? nextStep({ b, real: book === 'real' ? p : undefined, paper: book === 'paper' ? p : undefined, watched: false }, h) : null;
     return { p, b, h, step };
   }), [v.positions, v.board, book]);
@@ -117,7 +117,7 @@ export function Book({ book }: { book: BookId }) {
                           <span className="hidden text-fg sm:inline">{x.step?.text}</span>
                         </p>
                       </div>
-                      {!readOnly && <Button size="sm" variant="danger" className="hidden sm:inline-flex" onClick={() => setDialog({ kind: 'trade', initial: { stock: { key: x.p.key, sym: x.p.symbol, name: x.p.name, ex: x.p.key?.startsWith('BSE') ? 'BSE' : 'NSE' }, side: 'sell', qty: x.p.qty } })}>Sell</Button>}
+                      {!readOnly && <Button size="sm" variant="danger" className="hidden sm:inline-flex" onClick={() => setDialog({ kind: 'trade', initial: { stock: { key: x.p.key, sym: x.p.symbol, name: x.p.name, ex: x.p.key?.startsWith('BSE') ? 'BSE' : 'NSE' }, side: x.p.qty < 0 ? 'buy' : 'sell', qty: Math.abs(x.p.qty) } })}>{x.p.qty < 0 ? 'Buy back' : 'Sell'}</Button>}
                     </div>
                   </li>
                 ))}
@@ -186,7 +186,8 @@ function HoldingsTable({ rows, book, sort, onSort, readOnly, onTrade }: { rows: 
                   {p.key ? <Link to="/stock/$key" params={{ key: p.key }} className="font-semibold hover:underline">{p.symbol}</Link> : <span className="font-semibold">{p.symbol}</span>}
                   <span className="block max-w-44 truncate text-xs text-muted">{p.name}</span>
                   {(p.target || p.stop) && <span className="block text-[11px] text-muted">{p.stop ? `Stop ${rupees(p.stop)}` : ''}{p.stop && p.target ? ' · ' : ''}{p.target ? `Target ${rupees(p.target)}` : ''}</span>}
-                  {p.oversold && <Chip tone="warn" title="A sell was larger than the shares held at that date; the extra was ignored.">Check sells</Chip>}
+                  {p.qty < 0 && <Chip tone="bear" title="Sold first, not yet bought back. A fall in price is a profit, a rise is a loss. Target sits below the sell price, stop above it.">Short</Chip>}
+                  {p.oversold && <Chip tone="warn" title="One sell was larger than the shares held, so it closed the holding and the rest went short.">Check sells</Chip>}
                 </td>
                 <td className="text-right">{p.qty}</td>
                 <td className="text-right">{rupees(p.avg)}</td>
@@ -197,12 +198,21 @@ function HoldingsTable({ rows, book, sort, onSort, readOnly, onTrade }: { rows: 
                 <td className={cx('text-right font-semibold', tone(p.unrealized))}>{signed(p.unrealized)}</td>
                 <td className={cx('text-right', tone(p.unrealizedPct))}>{pct(p.unrealizedPct)}</td>
                 <td className="text-right text-muted">{p.weight != null ? `${p.weight.toFixed(1)}%` : '—'}</td>
-                <td title={h?.reasons.join('; ')}>{h ? <><Dot tone={HEALTH_TONE[h.level]}>{HEALTH_TEXT[h.level]}</Dot><span className="block text-[11px] text-muted">Score {h.score}/7</span></> : <span className="text-xs text-muted">Not scanned</span>}</td>
+                <td title={h?.reasons.join('; ')}>{h ? <><Dot tone={HEALTH_TONE[h.level]}>{HEALTH_TEXT[h.level]}</Dot><span className="block text-[11px] text-muted">{p.qty < 0 ? 'Bearish score' : 'Score'} {h.score}/7</span></> : <span className="text-xs text-muted">Not scanned</span>}</td>
                 <td className="max-w-64 text-xs" title={step?.text}>{step ? <><b className={cx(step.tone === 'bear' ? 'text-bear' : step.tone === 'warn' ? 'text-warn' : step.tone === 'bull' ? 'text-bull' : 'text-fg')}>{step.label}</b><span className="line-clamp-2 text-muted">{step.text}</span></> : '—'}</td>
                 <td className="whitespace-nowrap !pr-4 text-right sm:!pr-5">
                   {!readOnly && <span className="inline-flex gap-1">
-                    <Button size="sm" onClick={() => onTrade({ stock, side: 'buy' })}>{book === 'paper' ? 'Add' : 'Buy'}</Button>
-                    <Button size="sm" variant="danger" onClick={() => onTrade({ stock, side: 'sell', qty: p.qty })}>{book === 'paper' ? 'Close' : 'Sell'}</Button>
+                    {p.qty < 0 ? (
+                      <>
+                        <Button size="sm" onClick={() => onTrade({ stock, side: 'buy', qty: -p.qty })}>Buy back</Button>
+                        <Button size="sm" variant="danger" onClick={() => onTrade({ stock, side: 'sell' })}>Sell more</Button>
+                      </>
+                    ) : (
+                      <>
+                        <Button size="sm" onClick={() => onTrade({ stock, side: 'buy' })}>{book === 'paper' ? 'Add' : 'Buy'}</Button>
+                        <Button size="sm" variant="danger" onClick={() => onTrade({ stock, side: 'sell', qty: p.qty })}>{book === 'paper' ? 'Close' : 'Sell'}</Button>
+                      </>
+                    )}
                   </span>}
                 </td>
               </tr>

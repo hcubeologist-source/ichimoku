@@ -39,10 +39,11 @@ export interface Position {
   key: string | null;
   symbol: string;
   name: string;
+  /** Shares held; negative for a short position (sold first, not yet bought back). */
   qty: number;
-  /** Average cost per share of the open quantity (0 when exited). */
+  /** Average price per share of the open quantity: the buy price (long) or the sell price (short); 0 when exited. */
   avg: number;
-  /** Cost of the open quantity. */
+  /** Cost of the open quantity; negative for a short (the money received). */
   invested: number;
   realized: number;
   /** Average cost of everything sold so far (base for the realized %). */
@@ -51,12 +52,12 @@ export interface Position {
   /** Date the current open position started (first buy after the last full exit). */
   openedOn: string | null;
   lastDate: string;
-  /** Target and stop from the latest buy that set them. */
+  /** Target and stop from the latest trade that set them (below and above the entry for a short). */
   target: number | null;
   stop: number | null;
-  /** Shares bought today (base for today's P&L is the buy price, not the previous close). */
+  /** Shares bought (sold, for a short) today: negative for a short. Base for today's P&L is the trade price, not the previous close. */
   boughtToday: { qty: number; cost: number };
-  /** A sell larger than the shares held at that date (bad data: the extra is ignored). */
+  /** One sell closed the holding and went short in the same trade (worth a second look). */
   oversold: boolean;
   trades: number;
 }
@@ -153,45 +154,84 @@ export function holdingsOf(txns: readonly Txn[], today?: string): Position[] {
     if (t.date > h.lastDate) h.lastDate = t.date;
     if (t.name) h.name = t.name;
     const charges = Math.max(0, t.charges ?? 0);
+    const recent = !!today && t.date >= today;
+    let q = t.qty;
+    let ch = charges;
     if (t.side === 'buy') {
+      if (h.qty < 0) {
+        // Buying back a short: profit when the price is below the average sell price.
+        const cover = Math.min(q, -h.qty);
+        const cch = (ch * cover) / q;
+        const avg = h.invested / h.qty;
+        h.realized += cover * (avg - t.price) - cch;
+        h.soldCost += cover * avg;
+        h.invested += cover * avg;
+        h.qty += cover;
+        if (recent) h.boughtToday.qty = Math.max(h.boughtToday.qty, h.qty);
+        q -= cover;
+        ch -= cch;
+        if (h.qty > -1e-9) {
+          h.qty = 0;
+          h.invested = 0;
+          h.openedOn = null;
+          h.boughtToday = { qty: 0, cost: 0 };
+        }
+        if (q <= 1e-9) continue;
+      }
       if (h.qty === 0) {
         h.openedOn = t.date;
         h.target = null;
         h.stop = null;
       }
-      h.invested += t.qty * t.price + charges;
-      h.qty += t.qty;
+      h.invested += q * t.price + ch;
+      h.qty += q;
       if (t.target) h.target = t.target;
       if (t.stop) h.stop = t.stop;
       // Bought in (or after) the current session: today's P&L on these shares starts from what was paid, not from the previous close.
-      if (today && t.date >= today) {
-        h.boughtToday.qty += t.qty;
-        h.boughtToday.cost += t.qty * t.price;
+      if (recent) {
+        h.boughtToday.qty += q;
+        h.boughtToday.cost += q * t.price;
       }
     } else {
-      let q = t.qty;
-      if (q > h.qty + 1e-9) {
-        h.oversold = true;
-        q = h.qty;
+      if (h.qty > 0) {
+        const close = Math.min(q, h.qty);
+        const cch = (ch * close) / q;
+        const avg = h.invested / h.qty;
+        h.realized += close * t.price - cch - close * avg;
+        h.soldCost += close * avg;
+        h.invested -= close * avg;
+        h.qty -= close;
+        if (recent) h.boughtToday.qty = Math.min(h.boughtToday.qty, h.qty);
+        q -= close;
+        ch -= cch;
+        if (h.qty <= 1e-9) {
+          h.qty = 0;
+          h.invested = 0;
+          h.openedOn = null;
+          h.boughtToday = { qty: 0, cost: 0 };
+        }
+        if (q <= 1e-9) continue;
+        h.oversold = true; // one sell that closes the holding and goes short: worth a second look
       }
-      if (q <= 0) continue;
-      const avg = h.invested / h.qty;
-      h.realized += q * t.price - charges - q * avg;
-      h.soldCost += q * avg;
-      h.invested -= q * avg;
+      // Selling shares that are not held opens (or adds to) a short position: negative quantity, negative cost.
+      if (h.qty === 0) {
+        h.openedOn = t.date;
+        h.target = null;
+        h.stop = null;
+      }
+      h.invested -= q * t.price - ch;
       h.qty -= q;
-      if (today && t.date >= today) h.boughtToday.qty = Math.min(h.boughtToday.qty, h.qty);
-      if (h.qty <= 1e-9) {
-        h.qty = 0;
-        h.invested = 0;
-        h.openedOn = null;
-        h.boughtToday = { qty: 0, cost: 0 };
+      if (t.target) h.target = t.target;
+      if (t.stop) h.stop = t.stop;
+      if (recent) {
+        h.boughtToday.qty -= q;
+        h.boughtToday.cost -= q * t.price;
       }
     }
   }
   for (const h of map.values()) {
-    h.status = h.qty > 0 ? 'OPEN' : 'EXITED';
-    h.avg = h.qty > 0 ? h.invested / h.qty : 0;
+    h.status = h.qty !== 0 ? 'OPEN' : 'EXITED';
+    h.avg = h.qty !== 0 ? h.invested / h.qty : 0;
     h.invested = round(h.invested);
     h.realized = round(h.realized);
     h.soldCost = round(h.soldCost);
@@ -224,10 +264,10 @@ export function valueHoldings(hs: readonly Position[], price: (h: Position) => P
     const older = h.qty - h.boughtToday.qty;
     const dayPnl = p.prevClose ? older * (p.ltp - p.prevClose) + (h.boughtToday.qty * p.ltp - h.boughtToday.cost) : h.boughtToday.qty ? h.boughtToday.qty * p.ltp - h.boughtToday.cost : null;
     const base = p.prevClose ? older * p.prevClose + h.boughtToday.cost : h.boughtToday.cost;
-    return { ...h, ltp: p.ltp, value: round(value), unrealized: round(unrealized), unrealizedPct: h.invested ? (unrealized / h.invested) * 100 : null, dayPnl: dayPnl == null ? null : round(dayPnl), dayPct: dayPnl != null && base ? (dayPnl / base) * 100 : null, weight: null };
+    return { ...h, ltp: p.ltp, value: round(value), unrealized: round(unrealized), unrealizedPct: h.invested ? (unrealized / Math.abs(h.invested)) * 100 : null, dayPnl: dayPnl == null ? null : round(dayPnl), dayPct: dayPnl != null && base ? (dayPnl / Math.abs(base)) * 100 : null, weight: null };
   });
-  const total = out.reduce((s, h) => s + (h.value ?? 0), 0);
-  for (const h of out) h.weight = total > 0 && h.value != null && h.status === 'OPEN' ? (h.value / total) * 100 : null;
+  const total = out.reduce((s, h) => s + Math.abs(h.value ?? 0), 0);
+  for (const h of out) h.weight = total > 0 && h.value != null && h.status === 'OPEN' ? (Math.abs(h.value) / total) * 100 : null;
   return out;
 }
 
@@ -286,15 +326,30 @@ export function summarize(txns: readonly Txn[], valued: readonly ValuedPosition[
   let net = 0;
   let peak = 0;
   const flows: { date: string; amount: number }[] = [];
+  // Only the long side moves capital: short sales (and the buy-backs that close them) are margin trades, so they are left out.
+  const run = new Map<string, number>();
   for (const t of sorted) {
-    const v = t.qty * t.price + (t.side === 'buy' ? 1 : -1) * Math.max(0, t.charges ?? 0);
+    const id = idOf(t);
+    let held = run.get(id) ?? 0;
+    let long: number;
+    if (t.side === 'buy') {
+      long = t.qty - Math.min(t.qty, Math.max(0, -held));
+      held += t.qty;
+    } else {
+      long = Math.min(t.qty, Math.max(0, held));
+      held -= t.qty;
+    }
+    run.set(id, held);
+    if (long <= 1e-9) continue;
+    const v = long * t.price + (t.side === 'buy' ? 1 : -1) * Math.max(0, t.charges ?? 0) * (long / t.qty);
     net += t.side === 'buy' ? v : -v;
     peak = Math.max(peak, net);
     flows.push({ date: t.date, amount: t.side === 'buy' ? -v : v });
   }
   const open = valued.filter((h) => h.status === 'OPEN');
-  const openCost = open.reduce((s, h) => s + h.invested, 0);
-  const currentValue = open.reduce((s, h) => s + (h.value ?? h.invested), 0);
+  const openCost = open.reduce((s, h) => s + Math.abs(h.invested), 0);
+  // Value of the shares held; a short is a liability whose gain or loss is already in the unrealized figure.
+  const currentValue = open.filter((h) => h.qty > 0).reduce((s, h) => s + (h.value ?? h.invested), 0);
   const unrealized = open.reduce((s, h) => s + (h.unrealized ?? 0), 0);
   const realized = valued.reduce((s, h) => s + h.realized, 0);
   const dayPnl = open.reduce((s, h) => s + (h.dayPnl ?? 0), 0) + intradayToday;
@@ -305,8 +360,9 @@ export function summarize(txns: readonly Txn[], valued: readonly ValuedPosition[
   const since = sorted[0]?.date ?? null;
   const days = since ? Math.max(0, Math.round((toTime(today) - toTime(since)) / dayMs)) : 0;
   const cashFromSales = Math.max(0, peak - net);
-  // Sheet: absolute return = current value + cash from sales - capital invested.
-  const abs = currentValue + cashFromSales - peak + intradayPnl;
+  // Same as the sheet's "current value + cash from sales - capital invested" for long trades, and it also takes in
+  // intraday and short trades: everything booked plus everything open.
+  const abs = unrealized + realized;
   // XIRR: money in on each buy date, money out on each sell date (already in `flows`), and what is still held counted
   // as received today. The sheet also adds cash from sales to this last flow, which counts every sale twice and
   // inflates the figure, so it is deliberately not copied here.

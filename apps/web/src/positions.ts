@@ -76,15 +76,18 @@ export interface NextStep {
 
 /** One-word verdict and the ideal next step for a stock on someone's list. */
 export function nextStep(s: MyStock, h: Health): NextStep {
-  const owned = (s.real ?? s.paper)?.status === 'OPEN';
+  const pos = s.real ?? s.paper;
+  const owned = pos?.status === 'OPEN';
+  const short = owned && pos!.qty < 0;
   switch (h.level) {
     case 'EXIT':
-      return { label: owned ? 'Exit' : 'Avoid', text: actionFor('exit', s, h), tone: 'bear' };
+      return { label: short ? 'Cover' : owned ? 'Exit' : 'Avoid', text: actionFor('exit', s, h), tone: 'bear' };
     case 'WEAK':
       return { label: owned ? 'Tighten stop' : 'Wait', text: actionFor('weak', s, h), tone: 'warn' };
     case 'STRONG':
       return { label: owned ? 'Hold' : 'Buy zone', text: actionFor('strong', s, h), tone: 'bull' };
     default: {
+      if (short) return { label: 'Hold short', text: 'Hold the short; nothing to do today.', tone: 'muted' };
       const k = h.kijun && h.kijun < s.b.ltp ? ` Stop under Kijun at ₹${h.kijun.toFixed(2)}.` : '';
       return owned ? { label: 'Hold', text: `Hold; nothing to do today.${k}`, tone: 'muted' } : { label: 'Watch', text: 'Watch: a buy needs a score of 6+ above the cloud.', tone: 'muted' };
     }
@@ -117,7 +120,8 @@ export function useMyStocks() {
     const r = real.positions.find((h) => h.key === k && h.status === 'OPEN');
     const p = paper.positions.find((h) => h.key === k && h.status === 'OPEN');
     const s: MyStock = { b, real: r, paper: p, watched: watchlist.includes(k) };
-    const health = healthOf(b, { stop: (r ?? p)?.stop });
+    const held = r ?? p;
+    const health = healthOf(b, { stop: held?.stop, short: !!held && held.qty < 0 });
     return { ...s, health, step: nextStep(s, health) };
   }).filter((x) => !!x.b), [keys, map, real.positions, paper.positions, watchlist]);
   return { items, real, paper, watchlist, meta };
