@@ -148,17 +148,22 @@ export function Tabs<T extends string>({ value, options, onChange, className }: 
 /** Modal dialog: bottom sheet on phones, centred card on larger screens. Escape and backdrop close it. */
 export function Modal({ title, sub, onClose, children, footer, wide }: { title: ReactNode; sub?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
+  // Parents pass a fresh onClose on every render. Keeping it in a ref means this effect runs once, when the dialog
+  // opens; re-running it on each keystroke moved focus back to the first field, so nothing could be typed.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && closeRef.current();
     document.addEventListener('keydown', k);
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    ref.current?.querySelector<HTMLElement>('input,select,textarea,button')?.focus();
+    const el = ref.current;
+    if (el && !el.contains(document.activeElement)) el.querySelector<HTMLElement>('input,select,textarea,button')?.focus();
     return () => {
       document.removeEventListener('keydown', k);
       document.body.style.overflow = prev;
     };
-  }, [onClose]);
+  }, []);
   return createPortal(
     <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-end bg-black/60 backdrop-blur-[2px] sm:items-center sm:justify-center sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={ref} className={cx('flex max-h-[92vh] w-full flex-col rounded-t-xl border border-line bg-surface shadow-2xl sm:rounded-xl', wide ? 'sm:max-w-3xl' : 'sm:max-w-md')}>
