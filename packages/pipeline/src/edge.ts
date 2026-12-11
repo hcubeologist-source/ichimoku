@@ -6,7 +6,7 @@
  * `npm run build:edge` (esbuild), so it needs no Upstox token.
  *
  * Secrets live in Supabase Vault and are read through public.push_secrets() (service role only):
- * vapid_private_key (owner adds it), vapid_public_key, vapid_subject, cron_secret (checked on every call).
+ * vapid_private_key (or the function secret VAPID_PRIVATE_KEY, which wins), vapid_public_key, vapid_subject, cron_secret (checked on every call).
  */
 import { sendPush } from '@ichimoku/core/webpush';
 import { runAlerts, supabaseStore, type RawQuote, type Snapshot } from './alerts';
@@ -36,11 +36,14 @@ Deno.serve(async (req) => {
     /* handled below */
   }
   if (!secrets.cron_secret || req.headers.get('x-cron-secret') !== secrets.cron_secret) return json({ error: 'unauthorized' }, 401);
+  // The private key comes from the function's own secrets (VAPID_PRIVATE_KEY) or, failing that, from Vault.
+  const privateKey = Deno.env.get('VAPID_PRIVATE_KEY') ?? secrets.vapid_private_key ?? '';
+  const publicKey = Deno.env.get('VAPID_PUBLIC_KEY') ?? secrets.vapid_public_key ?? '';
   const body = (await req.json().catch(() => ({}))) as { setupsOnly?: boolean; dry?: boolean };
   // Without the sending key an alert would be recorded as "told" and never pushed, so do nothing at all (a dry run
   // writes and sends nothing, so it may run before the key is added).
-  if (!body.dry && (!secrets.vapid_private_key || !secrets.vapid_public_key)) return json({ error: 'vapid_missing' }, 412);
-  const vapid = { publicKey: secrets.vapid_public_key ?? '', privateKey: secrets.vapid_private_key ?? '', subject: secrets.vapid_subject || SITE };
+  if (!body.dry && (!privateKey || !publicKey)) return json({ error: 'vapid_missing' }, 412);
+  const vapid = { publicKey, privateKey, subject: Deno.env.get('VAPID_SUBJECT') ?? secrets.vapid_subject ?? SITE };
   const db = new Supabase({ url, key });
   const store = supabaseStore(db);
   const logs: string[] = [];
