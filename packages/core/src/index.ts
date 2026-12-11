@@ -28,5 +28,6 @@ export * from './fno';
 export * from './momentum';
 export * from './glossary';
 export * from './holdings';
+export * from './daily';
 export * from './health';
 export * from './picks';

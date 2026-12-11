@@ -5,6 +5,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { healthOf, txnsToCsv, type Book as BookId, type HealthLevel, type ValuedPosition } from '@ichimoku/core';
+import { DailyPnlView } from './DailyPnl';
 import { lakhCrore, pct, rupees, signed } from './format';
 import { nextStep, useBook } from './positions';
 import { useReadOnly, useSession } from './supabase';
@@ -20,7 +21,7 @@ const HEALTH_ORDER: Record<HealthLevel, number> = { EXIT: 0, WEAK: 1, OK: 2, STR
 const sessionLabel = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 
 type HoldSort = 'name' | 'value' | 'pnl' | 'pnlPct' | 'day' | 'weight' | 'health';
-type View = 'open' | 'exited' | 'ledger';
+type View = 'open' | 'daily' | 'exited' | 'ledger';
 
 export function Book({ book }: { book: BookId }) {
   const v = useBook(book);
@@ -127,7 +128,7 @@ export function Book({ book }: { book: BookId }) {
 
           <Card className="!p-0">
             <div className="flex flex-wrap items-end justify-between gap-3 px-4 pt-3 sm:px-5">
-              <Tabs value={view} onChange={setView} options={[{ id: 'open', label: 'Holdings', count: counts.open }, { id: 'exited', label: 'Exited', count: counts.exited }, { id: 'ledger', label: 'Transactions', count: counts.ledger }]} className="border-0" />
+              <Tabs value={view} onChange={setView} options={[{ id: 'open', label: 'Holdings', count: counts.open }, { id: 'daily', label: 'Daily P&L' }, { id: 'exited', label: 'Exited', count: counts.exited }, { id: 'ledger', label: 'Transactions', count: counts.ledger }]} className="border-0" />
               {view === 'open' && (
                 <div className="flex flex-wrap items-center gap-2 pb-2">
                   <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter stocks" className={cx(inputCls, 'h-9 min-h-9 w-40')} aria-label="Filter stocks" />
@@ -139,6 +140,7 @@ export function Book({ book }: { book: BookId }) {
             </div>
             <div className="border-t border-line">
               {view === 'open' && <HoldingsTable rows={open} book={book} sort={sort} onSort={toggle} readOnly={readOnly} onTrade={(initial) => setDialog({ kind: 'trade', initial })} />}
+              {view === 'daily' && <DailyPnlView txns={v.txns} session={v.session} board={v.board} />}
               {view === 'exited' && <ExitedTable rows={exited.map((x) => x.p)} />}
               {view === 'ledger' && <Ledger rows={v.rows} readOnly={readOnly} />}
             </div>
