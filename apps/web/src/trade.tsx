@@ -112,6 +112,20 @@ export function StockPicker({ value, onPick, autoFocus }: { value: Picked | null
   );
 }
 
+/** A price level typed either as a price or as a percent from the entry price. */
+function LevelInput({ value, onChange, mode, onMode }: { value: string; onChange: (v: string) => void; mode: 'abs' | 'pct'; onMode: (m: 'abs' | 'pct') => void }) {
+  return (
+    <div className="flex gap-2">
+      <input inputMode="decimal" value={value} onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, ''))} className={cx(inputCls, 'min-w-0')} placeholder="—" />
+      <div className="grid shrink-0 grid-cols-2 gap-0.5 rounded-lg border border-line bg-surface2 p-0.5">
+        {([['abs', '₹'], ['pct', '%']] as const).map(([m, t]) => (
+          <button key={m} type="button" aria-label={m === 'abs' ? 'Enter as a price' : 'Enter as a percent'} aria-pressed={mode === m} onClick={() => onMode(m)} className={cx('min-h-8 min-w-8 rounded-md px-2 text-xs font-semibold', mode === m ? 'bg-surface text-fg shadow-sm' : 'text-muted')}>{t}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** Buy or sell form. `book` picks Portfolio (real) or Paper trades. */
 export function TradeDialog({ book, onClose, initial, held }: { book: Book; onClose: () => void; initial?: { stock?: Picked; side?: 'buy' | 'sell'; qty?: number; target?: number | null; stop?: number | null }; held?: (key: string | null, sym: string) => ValuedPosition | undefined }) {
   const market = useMarket();
@@ -124,6 +138,8 @@ export function TradeDialog({ book, onClose, initial, held }: { book: Book; onCl
   const [date, setDate] = useState(todayIst());
   const [target, setTarget] = useState(initial?.target ? String(initial.target) : '');
   const [stop, setStop] = useState(initial?.stop ? String(initial.stop) : '');
+  const [targetMode, setTargetMode] = useState<'abs' | 'pct'>('abs');
+  const [stopMode, setStopMode] = useState<'abs' | 'pct'>('abs');
   const [note, setNote] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const live = useLiveQuotes(stock?.key ? [stock.key] : [], market.tokenValid && !!stock?.key);
@@ -134,6 +150,15 @@ export function TradeDialog({ book, onClose, initial, held }: { book: Book; onCl
   const pos = stock && held ? held(stock.key, stock.sym) : undefined;
   const openQty = pos?.status === 'OPEN' ? pos.qty : 0;
   const value = q > 0 && price > 0 ? q * price : null;
+  /** Entered target / stop as a price: either typed as one, or a percent from the entry price (+ for target, - for stop). */
+  const level = (raw: string, mode: 'abs' | 'pct', sign: 1 | -1): number | null => {
+    const n = Number(raw);
+    if (!(n > 0)) return null;
+    if (mode === 'abs') return n;
+    return price > 0 ? Math.round(price * (1 + (sign * n) / 100) * 100) / 100 : null;
+  };
+  const targetPx = level(target, targetMode, 1);
+  const stopPx = level(stop, stopMode, -1);
 
   const submit = async () => {
     setErr(null);
@@ -142,10 +167,12 @@ export function TradeDialog({ book, onClose, initial, held }: { book: Book; onCl
     if (!(price > 0)) return setErr(priceMode === 'live' ? 'No live price right now: switch to a manual price.' : 'Enter a price above 0.');
     if (side === 'sell' && q > openQty + 1e-9) return setErr(openQty ? `You hold ${openQty} ${stock.sym}: you cannot sell ${q}.` : `You hold no ${stock.sym} in ${book === 'real' ? 'your portfolio' : 'paper trades'}.`);
     if (date > todayIst()) return setErr('The date cannot be in the future.');
+    if (side === 'buy' && targetPx != null && targetPx <= price) return setErr('The target must be above your buy price.');
+    if (side === 'buy' && stopPx != null && stopPx >= price) return setErr('The stop loss must be below your buy price.');
     const t: NewTrade = {
       book, instrument_key: stock.key, symbol: stock.sym, name: stock.name, exchange: stock.ex, side, qty: q, price: Math.round(price * 100) / 100,
       price_source: usesLive ? 'live' : 'manual', traded_on: date,
-      target: side === 'buy' && Number(target) > 0 ? Number(target) : null, stop: side === 'buy' && Number(stop) > 0 ? Number(stop) : null, note: note.trim() || null,
+      target: side === 'buy' ? targetPx : null, stop: side === 'buy' ? stopPx : null, note: note.trim() || null,
     };
     try {
       await add.mutateAsync([t]);
@@ -186,8 +213,12 @@ export function TradeDialog({ book, onClose, initial, held }: { book: Book; onCl
         </Field>
         {side === 'buy' && (
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Target (optional)" hint="Alert when reached."><input inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value.replace(/[^\d.]/g, ''))} className={inputCls} placeholder="—" /></Field>
-            <Field label="Stop loss (optional)" hint="Alert when hit."><input inputMode="decimal" value={stop} onChange={(e) => setStop(e.target.value.replace(/[^\d.]/g, ''))} className={inputCls} placeholder="—" /></Field>
+            <Field label="Target (optional)" hint={targetMode === 'pct' ? (targetPx ? `Alert at ${rupees(targetPx)}` : 'Percent above your buy price.') : 'Alert when reached.'}>
+              <LevelInput value={target} onChange={setTarget} mode={targetMode} onMode={setTargetMode} />
+            </Field>
+            <Field label="Stop loss (optional)" hint={stopMode === 'pct' ? (stopPx ? `Alert at ${rupees(stopPx)}` : 'Percent below your buy price.') : 'Alert when hit.'}>
+              <LevelInput value={stop} onChange={setStop} mode={stopMode} onMode={setStopMode} />
+            </Field>
           </div>
         )}
         <Field label="Note (optional)"><input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} className={inputCls} placeholder="Why this trade" /></Field>
