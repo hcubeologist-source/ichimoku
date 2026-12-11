@@ -140,7 +140,7 @@ export function Book({ book }: { book: BookId }) {
             </div>
             <div className="border-t border-line">
               {view === 'open' && <HoldingsTable rows={open} book={book} sort={sort} onSort={toggle} readOnly={readOnly} onTrade={(initial) => setDialog({ kind: 'trade', initial })} />}
-              {view === 'daily' && <DailyPnlView txns={v.txns} session={v.session} board={v.board} />}
+              {view === 'daily' && <DailyPnlView txns={v.txns} />}
               {view === 'exited' && <ExitedTable rows={exited.map((x) => x.p)} />}
               {view === 'ledger' && <Ledger rows={v.rows} readOnly={readOnly} />}
             </div>
