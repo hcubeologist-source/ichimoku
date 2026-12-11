@@ -52,9 +52,12 @@ export async function sendTestNotification(): Promise<{ ok: boolean; message: st
   try {
     if (!token) throw new Error('no session');
     const r = await fetch(`${SUPABASE_URL}/functions/v1/push-alerts`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: '{"test":true}' });
-    const j = (await r.json().catch(() => ({}))) as { devices?: number; sent?: number; error?: string };
-    if (r.ok && j.sent) return { ok: true, message: `Sent to ${j.sent} of your ${j.devices} device${j.devices === 1 ? '' : 's'}. It should appear in a few seconds.` };
-    if (r.ok) return { ok: false, message: j.devices ? 'The push service refused the test. Turn alerts off and on again on this device.' : 'No device is registered yet. Turn alerts on first.' };
+    const j = (await r.json().catch(() => ({}))) as { devices?: number; sent?: number; error?: string; results?: { device: string; ok: boolean; status?: number; error?: string }[] };
+    if (r.ok && j.devices) {
+      const detail = (j.results ?? []).map((d) => `${d.device}: ${d.ok ? 'sent' : `refused${d.status ? ` (${d.status})` : ''}${d.error ? ` ${d.error}` : ''}`}`).join(', ');
+      return { ok: !!j.sent, message: `Sent to ${j.sent ?? 0} of ${j.devices} device${j.devices === 1 ? '' : 's'}${detail ? ` (${detail})` : ''}.${j.sent ? ' If one does not show it, check that device\'s system notification settings.' : ''}` };
+    }
+    if (r.ok) return { ok: false, message: 'No device is registered yet. Turn alerts on first.' };
     if (j.error !== 'vapid_missing') throw new Error(j.error ?? String(r.status));
     return { ok: false, message: 'The server cannot send yet (sending key missing).' };
   } catch {

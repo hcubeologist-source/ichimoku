@@ -49,20 +49,24 @@ Deno.serve(async (req) => {
     if (!uid) return json({ error: 'unauthorized' }, 401);
     if (!privateKey || !publicKey) return json({ error: 'vapid_missing' }, 412);
     const db = new Supabase({ url, key });
-    const subs = (await db.selectAll<{ id: string; endpoint: string; p256dh: string; auth: string }>('push_subs', 'id,endpoint,p256dh,auth', 'id', { user_id: `eq.${uid}` }));
+    const subs = (await db.selectAll<{ id: string; endpoint: string; p256dh: string; auth: string; user_agent: string | null }>('push_subs', 'id,endpoint,p256dh,auth,user_agent', 'id', { user_id: `eq.${uid}` }));
     let sent = 0;
     const gone: string[] = [];
+    const results: { device: string; ok: boolean; status?: number; error?: string }[] = [];
     for (const sub of subs) {
+      const ua = sub.user_agent ?? '';
+      const device = /Android/i.test(ua) ? 'Android' : /iPhone|iPad/i.test(ua) ? 'iPhone' : /Windows/i.test(ua) ? 'Windows' : /Mac/i.test(ua) ? 'Mac' : /Linux/i.test(ua) ? 'Linux' : 'Device';
       try {
         const r = await sendPush({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, { title: 'Test alert', body: 'Push works on this device. Real alerts follow your settings.', tag: 'push-test', url: '/' }, { publicKey, privateKey, subject });
         if (r.ok) sent++;
         else if (r.gone) gone.push(sub.id);
-      } catch {
-        /* count as not sent */
+        results.push({ device, ok: r.ok, status: r.ok ? undefined : r.status });
+      } catch (e) {
+        results.push({ device, ok: false, error: (e as Error).message.slice(0, 80) });
       }
     }
     if (gone.length) await db.remove('push_subs', { id: `in.(${gone.map((g) => `"${g}"`).join(',')})` });
-    return json({ ok: true, devices: subs.length, sent, removed: gone.length });
+    return json({ ok: true, devices: subs.length, sent, removed: gone.length, results });
   }
 
   if (!secrets.cron_secret || req.headers.get('x-cron-secret') !== secrets.cron_secret) return json({ error: 'unauthorized' }, 401);
