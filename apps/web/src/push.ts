@@ -4,7 +4,7 @@
  * notifications. Needs a service worker, so it works on the deployed site (not the Vite dev server). On iPhone it
  * needs the app added to the Home Screen first (iOS 16.4+).
  */
-import { sb, useSession } from './supabase';
+import { SUPABASE_URL, sb, useSession } from './supabase';
 
 export type PushState = 'unsupported' | 'not_configured' | 'denied' | 'off' | 'on';
 
@@ -41,12 +41,28 @@ async function publicKey(): Promise<string | null> {
   }
 }
 
-/** Show a notification on this device now, to prove delivery works. */
-export async function sendTestNotification(): Promise<boolean> {
-  const reg = (await registration()) ?? (await navigator.serviceWorker.ready.catch(() => null));
-  if (!reg || Notification.permission !== 'granted') return false;
-  await reg.showNotification('Test alert', { body: 'Notifications work on this device. Real alerts follow your settings.', tag: 'push-test', icon: '/icon-192.png' });
-  return true;
+/**
+ * Real end-to-end test: the server sends a push to every device this person has turned alerts on for, the same way a
+ * real alert travels. Falls back to a local notification on this device when the server cannot be reached.
+ */
+export async function sendTestNotification(): Promise<{ ok: boolean; message: string }> {
+  if (!pushSupported()) return { ok: false, message: 'This browser cannot show push notifications here.' };
+  if (Notification.permission !== 'granted') return { ok: false, message: 'Notifications are not allowed for this site. Turn alerts on first.' };
+  const token = useSession.getState().session?.access_token;
+  try {
+    if (!token) throw new Error('no session');
+    const r = await fetch(`${SUPABASE_URL}/functions/v1/push-alerts`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: '{"test":true}' });
+    const j = (await r.json().catch(() => ({}))) as { devices?: number; sent?: number; error?: string };
+    if (r.ok && j.sent) return { ok: true, message: `Sent to ${j.sent} of your ${j.devices} device${j.devices === 1 ? '' : 's'}. It should appear in a few seconds.` };
+    if (r.ok) return { ok: false, message: j.devices ? 'The push service refused the test. Turn alerts off and on again on this device.' : 'No device is registered yet. Turn alerts on first.' };
+    if (j.error !== 'vapid_missing') throw new Error(j.error ?? String(r.status));
+    return { ok: false, message: 'The server cannot send yet (sending key missing).' };
+  } catch {
+    const reg = (await registration()) ?? (await navigator.serviceWorker.ready.catch(() => null));
+    if (!reg) return { ok: false, message: 'The app is not fully loaded. Reload the page and try again.' };
+    await reg.showNotification('Test alert', { body: 'Notifications work on this device (server unreachable, so this was shown locally).', tag: 'push-test', icon: '/icon-192.png' });
+    return { ok: true, message: 'Shown on this device only; the server could not be reached.' };
+  }
 }
 
 async function register(sub: PushSubscription): Promise<boolean> {

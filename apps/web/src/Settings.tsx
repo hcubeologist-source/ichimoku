@@ -172,7 +172,7 @@ function AlertSettings() {
         <NumberField label="Day move on your stocks" value={prefs.dayMove} step={0.5} min={0.5} suffix="%" onChange={(dayMove) => set({ dayMove })} hint={`Alerts at ${prefs.dayMove}%, ${Math.round((prefs.dayMove * 5) / 3)}% and ${Math.round((prefs.dayMove * 8) / 3)}% either way.`} />
         <NumberField label="Gain since starred" value={prefs.sinceAdded} step={1} min={1} suffix="%" onChange={(sinceAdded) => set({ sinceAdded })} hint={`Alerts at +${prefs.sinceAdded}%, +${prefs.sinceAdded * 2}%, +${prefs.sinceAdded * 4}% and -${prefs.sinceAdded}%.`} />
       </div>
-      <p className="mt-4 text-xs text-muted">With the app open, alerts are instant. With it closed, the server checks every 10 minutes during market hours and once after the close (GitHub's scheduler can run a few minutes late). One event gives one notification.</p>
+      <p className="mt-4 text-xs text-muted">With the app open, alerts are instant. With it closed, the server checks every 15 minutes during market hours and once after the close. One event gives one notification.</p>
     </Card>
   );
 }
@@ -187,6 +187,7 @@ const PUSH_TEXT: Record<PushState, string> = {
 
 function PushRow() {
   const [st, setSt] = useState<PushState | 'busy' | null>(null);
+  const [test, setTest] = useState<{ ok: boolean; message: string } | 'busy' | null>(null);
   useEffect(() => {
     void pushState().then(setSt);
   }, []);
@@ -196,8 +197,9 @@ function PushRow() {
       <div className="min-w-0 flex-1">
         <div className="text-sm font-semibold">Alerts when the app is closed {state === 'on' && <Chip tone="bull">On</Chip>}</div>
         <div className="mt-0.5 text-xs text-muted">{state ? PUSH_TEXT[state] : 'Checking'}</div>
+        {test && test !== 'busy' && <div role="status" className={cx('mt-1 text-xs font-semibold', test.ok ? 'text-bull' : 'text-bear')}>{test.message}</div>}
       </div>
-      {state === 'on' && <Button variant="ghost" onClick={() => void sendTestNotification()}>Send test</Button>}
+      {state === 'on' && <Button variant="ghost" disabled={test === 'busy'} onClick={async () => { setTest('busy'); setTest(await sendTestNotification()); }}>{test === 'busy' ? 'Sending' : 'Send test'}</Button>}
       {(state === 'on' || state === 'off') && (
         <Button variant={state === 'on' ? 'ghost' : 'primary'} disabled={st === 'busy'} onClick={async () => { setSt('busy'); setSt(state === 'on' ? await disablePush() : await enablePush()); }}>
           {state === 'on' ? 'Turn off' : 'Turn on'}

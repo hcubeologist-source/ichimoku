@@ -16,7 +16,8 @@ declare const Deno: { env: { get(k: string): string | undefined }; serve(h: (r: 
 
 const SITE = 'https://ichimoku.hcubist.com';
 
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type, x-client-info, apikey', 'access-control-allow-methods': 'POST, OPTIONS' };
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...CORS } });
 const get = async <T>(path: string): Promise<T> => {
   const r = await fetch(`${SITE}${path}`, { headers: { accept: 'application/json' } });
   if (!r.ok) throw new Error(`${path}: ${r.status}`);
@@ -24,6 +25,7 @@ const get = async <T>(path: string): Promise<T> => {
 };
 
 Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
   const url = Deno.env.get('SUPABASE_URL') ?? '';
   const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
   if (!url || !key) return json({ error: 'no_service_key' }, 500);
@@ -35,15 +37,40 @@ Deno.serve(async (req) => {
   } catch {
     /* handled below */
   }
-  if (!secrets.cron_secret || req.headers.get('x-cron-secret') !== secrets.cron_secret) return json({ error: 'unauthorized' }, 401);
-  // The private key comes from the function's own secrets (VAPID_PRIVATE_KEY) or, failing that, from Vault.
   const privateKey = Deno.env.get('VAPID_PRIVATE_KEY') ?? secrets.vapid_private_key ?? '';
   const publicKey = Deno.env.get('VAPID_PUBLIC_KEY') ?? secrets.vapid_public_key ?? '';
+  const subject = Deno.env.get('VAPID_SUBJECT') ?? secrets.vapid_subject ?? SITE;
+
+  // A signed-in person asks for a test push to their own devices (Settings, Alerts, Send test).
+  const bearer = /^Bearer (.+)$/i.exec(req.headers.get('authorization') ?? '')?.[1];
+  if (bearer && bearer !== key && !req.headers.get('x-cron-secret')) {
+    const me = await fetch(`${url}/auth/v1/user`, { headers: { apikey: key, authorization: `Bearer ${bearer}` } });
+    const uid = me.ok ? ((await me.json()) as { id?: string }).id : undefined;
+    if (!uid) return json({ error: 'unauthorized' }, 401);
+    if (!privateKey || !publicKey) return json({ error: 'vapid_missing' }, 412);
+    const db = new Supabase({ url, key });
+    const subs = (await db.selectAll<{ id: string; endpoint: string; p256dh: string; auth: string }>('push_subs', 'id,endpoint,p256dh,auth', 'id', { user_id: `eq.${uid}` }));
+    let sent = 0;
+    const gone: string[] = [];
+    for (const sub of subs) {
+      try {
+        const r = await sendPush({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, { title: 'Test alert', body: 'Push works on this device. Real alerts follow your settings.', tag: 'push-test', url: '/' }, { publicKey, privateKey, subject });
+        if (r.ok) sent++;
+        else if (r.gone) gone.push(sub.id);
+      } catch {
+        /* count as not sent */
+      }
+    }
+    if (gone.length) await db.remove('push_subs', { id: `in.(${gone.map((g) => `"${g}"`).join(',')})` });
+    return json({ ok: true, devices: subs.length, sent, removed: gone.length });
+  }
+
+  if (!secrets.cron_secret || req.headers.get('x-cron-secret') !== secrets.cron_secret) return json({ error: 'unauthorized' }, 401);
   const body = (await req.json().catch(() => ({}))) as { setupsOnly?: boolean; dry?: boolean };
   // Without the sending key an alert would be recorded as "told" and never pushed, so do nothing at all (a dry run
   // writes and sends nothing, so it may run before the key is added).
   if (!body.dry && (!privateKey || !publicKey)) return json({ error: 'vapid_missing' }, 412);
-  const vapid = { publicKey, privateKey, subject: Deno.env.get('VAPID_SUBJECT') ?? secrets.vapid_subject ?? SITE };
+  const vapid = { publicKey, privateKey, subject };
   const db = new Supabase({ url, key });
   const store = supabaseStore(db);
   const logs: string[] = [];
