@@ -14,6 +14,10 @@ on:
         description: 'Full history refetch (use weekly / after errors)'
         type: boolean
         default: false
+      if_needed:
+        description: 'Skip when the published snapshot already holds the latest session (used by the Supabase timer)'
+        type: boolean
+        default: false
 
 concurrency: pipeline
 
@@ -38,7 +42,7 @@ jobs:
           UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
           INGEST_URL: ${{ secrets.INGEST_URL }}
           INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
-        run: npm run run -w packages/pipeline -- ${{ (inputs.full || github.event.schedule == '30 3 * * 0') && '--full' || '' }} ${{ github.event_name == 'schedule' && github.event.schedule != '30 3 * * 0' && '--if-needed' || '' }}
+        run: npm run run -w packages/pipeline -- ${{ (inputs.full || github.event.schedule == '30 3 * * 0') && '--full' || '' }} ${{ ((github.event_name == 'schedule' && github.event.schedule != '30 3 * * 0') || inputs.if_needed) && '--if-needed' || '' }}
       - name: Save candle cache
         # Even when the run fails or times out: the history fetched so far is kept and the next attempt resumes from it.
         if: always()

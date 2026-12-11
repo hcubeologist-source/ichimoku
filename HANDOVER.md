@@ -177,6 +177,11 @@ Key verified Upstox facts: Analytics Token is read-only, 1 year, no static IP, e
 - **Who sees what:** everyone gets `DataBanner` ("Scores are out of date ...") when the snapshot is older than `snapshotStaleness` allows (provider session caps it, so holidays never warn falsely). Admin only: Partial snapshot / freshness chips, Live-data badge, Upstox reconnect banner, "run the GitHub Action" hints, Settings "Data and connection". Others get "The daily scores are being prepared" when there is no snapshot.
 - CI had been failing on lint because scratch scripts in `.cache` were tracked; untracked now and eslint ignores `.cache`.
 
+## Timers moved to Supabase (2026-12-11)
+- GitHub's scheduler ran the Push alerts job 3 times in two days, so phone push never fired. `supabase/migrations/20261211120000_cron_dispatch.sql` (applied to project rqdpsnheptkbuixddcgx) schedules pg_cron jobs that call `app.dispatch_workflow()`, which POSTs a `workflow_dispatch` to GitHub (push alerts every 10 min 09:15-15:20 IST; snapshot at 17:05, 18:00, 19:30, 22:00 IST with `if_needed`; Sunday 09:00 IST full refetch). The GitHub `schedule:` triggers stay as a backup (concurrency prevents overlap, dedupe keys prevent duplicate alerts).
+- **One manual step:** create a fine-grained GitHub token (this repo only, Actions: read and write) and save it with `select vault.create_secret('<token>', 'github_dispatch_token');` in the Supabase SQL editor. Until then every call is a no-op. Check answers with `select * from app.dispatch_log;` (204 = started).
+- `pipeline.yml` has a new `if_needed` input for these calls.
+
 ## Immediate next steps
 1. Owner pushes latest commits; Pages redeploys. Then do the Supabase owner to-do above.
 2. Owner runs Actions > Daily snapshot. Verify the pipeline against real data. Things to confirm and fix from logs: does batch quote `live_ohlc` hold the final daily bar after close (top-up path), are Upstox candles already split-adjusted (log lines `SYMBOL: gaps ... applied= skipped=`), ingest returns ok, `/api/health` `snapshotAsOf` set.
