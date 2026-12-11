@@ -90,12 +90,12 @@ export function Book({ book }: { book: BookId }) {
       ) : (
         <div className="space-y-5">
           <StatStrip cols={book === 'real' ? 4 : 4}>
-            <Stat label={book === 'real' ? 'Capital invested' : 'Peak capital used'} value={lakhCrore(s.capitalInvested)} sub="Peak money put in" />
+            <Stat label={book === 'real' ? 'Capital invested' : 'Peak capital used'} value={lakhCrore(s.capitalInvested)} sub="Peak money put in, intraday trades excluded" />
             <Stat label="Current value" value={lakhCrore(s.currentValue)} sub={`${s.openCount} open position${s.openCount === 1 ? '' : 's'}${s.unpriced ? `, ${s.unpriced} at cost` : ''}`} />
             <Stat label="Absolute return" value={<span className={tone(s.absoluteReturn)}>{signed(s.absoluteReturn)}</span>} sub={`${pct(s.absoluteReturnPct)} on capital invested`} />
             <Stat label="Today" value={<span className={tone(s.dayPnl)}>{signed(s.dayPnl)}</span>} sub={`${pct(s.dayPct)} · ${sessionLabel(v.session)} session`} />
             <Stat label="Unrealized P&L" value={<span className={tone(s.unrealized)}>{signed(s.unrealized)}</span>} sub={`${pct(s.unrealizedPct)} on open cost ${lakhCrore(s.openCost)}`} />
-            <Stat label="Realized P&L" value={<span className={tone(s.realized)}>{signed(s.realized)}</span>} sub="Booked on sells (average cost)" />
+            <Stat label="Realized P&L" value={<span className={tone(s.realized)}>{signed(s.realized)}</span>} sub="Booked on sells (average cost), intraday included" />
             <Stat label="Cash from sales" value={lakhCrore(s.cashFromSales)} sub="Sale money not reinvested" />
             <Stat label="Annualized (XIRR)" value={s.xirr != null ? pct(s.xirr, 1) : '—'} sub={s.since ? `Since ${new Date(s.since + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}, ${s.days} days` : '—'} />
           </StatStrip>
@@ -217,20 +217,22 @@ function HoldingsTable({ rows, book, sort, onSort, readOnly, onTrade }: { rows: 
 function ExitedTable({ rows }: { rows: ValuedPosition[] }) {
   if (!rows.length) return <p className="px-5 py-10 text-center text-sm text-muted">Nothing exited yet.</p>;
   const total = rows.reduce((s, r) => s + r.realized, 0);
+  const totalCost = rows.reduce((s, r) => s + r.soldCost, 0);
   return (
     <div className="overflow-x-auto">
       <table className="data-table num w-full min-w-[560px] text-sm">
-        <thead><tr className="text-left"><th className="!pl-4 sm:!pl-5">Stock</th><th>Last trade</th><th className="text-right">Trades</th><th className="!pr-4 text-right sm:!pr-5">Realized P&L</th></tr></thead>
+        <thead><tr className="text-left"><th className="!pl-4 sm:!pl-5">Stock</th><th>Last trade</th><th className="text-right">Trades</th><th className="text-right">Realized P&L</th><th className="!pr-4 text-right sm:!pr-5">Return</th></tr></thead>
         <tbody>
           {sortBy(rows, (r) => r.lastDate, 'desc').map((r) => (
             <tr key={r.symbol + r.key}>
               <td className="!pl-4 sm:!pl-5"><b>{r.symbol}</b><span className="block text-xs text-muted">{r.name}</span></td>
               <td>{r.lastDate}</td>
               <td className="text-right">{r.trades}</td>
-              <td className={cx('!pr-4 text-right font-semibold sm:!pr-5', tone(r.realized))}>{signed(r.realized)}</td>
+              <td className={cx('text-right font-semibold', tone(r.realized))}>{signed(r.realized)}</td>
+              <td className={cx('!pr-4 text-right sm:!pr-5', tone(r.realized))}>{r.soldCost > 0 ? pct((r.realized / r.soldCost) * 100) : '-'}</td>
             </tr>
           ))}
-          <tr><td className="!pl-4 font-semibold sm:!pl-5" colSpan={3}>Total realized</td><td className={cx('!pr-4 text-right font-semibold sm:!pr-5', tone(total))}>{signed(total)}</td></tr>
+          <tr><td className="!pl-4 font-semibold sm:!pl-5" colSpan={3}>Total realized</td><td className={cx('text-right font-semibold', tone(total))}>{signed(total)}</td><td className={cx('!pr-4 text-right font-semibold sm:!pr-5', tone(total))}>{totalCost > 0 ? pct((total / totalCost) * 100) : '-'}</td></tr>
         </tbody>
       </table>
     </div>

@@ -4,8 +4,11 @@
  * - Average cost. A buy adds quantity and cost; a sell books (sell price - average cost) x quantity as realized P&L and
  *   lowers the cost at average cost. Selling everything moves the stock to Exited with its realized P&L; buying it
  *   again opens a new position on the same row (realized P&L keeps adding up).
- * - Capital invested = the peak of money put in (buys minus sells, in date order). Cash from sales = that peak minus
- *   the money still in. Absolute return = unrealized + realized, on capital invested.
+ * - Intraday: shares bought and sold on the same day (a buy then a sell, or a short sell then a buy back) are matched
+ *   against each other first. Their profit or loss is realized, but they never count as capital invested, because
+ *   intraday trades may be done on margin. Only what is left over after matching is a normal (delivery) trade.
+ * - Capital invested = the peak of money put in (delivery buys minus sells, in date order). Cash from sales = that peak
+ *   minus the money still in. Absolute return = unrealized + realized, on capital invested.
  * Charges (optional) are added to the cost of a buy and taken from the proceeds of a sell.
  */
 
@@ -42,6 +45,8 @@ export interface Position {
   /** Cost of the open quantity. */
   invested: number;
   realized: number;
+  /** Average cost of everything sold so far (base for the realized %). */
+  soldCost: number;
   status: 'OPEN' | 'EXITED';
   /** Date the current open position started (first buy after the last full exit). */
   openedOn: string | null;
@@ -61,18 +66,91 @@ const order = (a: Txn, b: Txn) => a.date.localeCompare(b.date) || stamp(a) - sta
 const idOf = (t: Pick<Txn, 'book' | 'key' | 'symbol'>) => `${t.book}:${t.key ?? t.symbol.toUpperCase()}`;
 const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 
+
+export interface IntradayMatch {
+  book: Book;
+  key: string | null;
+  symbol: string;
+  name: string;
+  date: string;
+  /** Shares matched (bought and sold the same day). */
+  qty: number;
+  /** Money in on the buy side of the matched shares (incl. charges). */
+  cost: number;
+  /** Profit or loss after charges. */
+  pnl: number;
+  /** Transactions used up completely by the matching. */
+  txns: number;
+}
+
+/**
+ * Pairs same-day buys and sells of a stock (whichever came first), up to the smaller of the two quantities. Returns the
+ * matched part as intraday results and the leftovers (split transactions keep their id and a share of the charges).
+ */
+export function splitIntraday(txns: readonly Txn[]): { delivery: Txn[]; intraday: IntradayMatch[] } {
+  const groups = new Map<string, Txn[]>();
+  for (const t of [...txns].filter((x) => x.qty > 0 && x.price > 0).sort(order)) {
+    const k = `${idOf(t)}@${t.date}`;
+    groups.set(k, [...(groups.get(k) ?? []), t]);
+  }
+  const delivery: Txn[] = [];
+  const intraday: IntradayMatch[] = [];
+  for (const list of groups.values()) {
+    const buys = list.filter((t) => t.side === 'buy');
+    const sells = list.filter((t) => t.side === 'sell');
+    const matched = Math.min(buys.reduce((s, t) => s + t.qty, 0), sells.reduce((s, t) => s + t.qty, 0));
+    if (!(matched > 1e-9)) {
+      delivery.push(...list);
+      continue;
+    }
+    const take = (side: Txn[]) => {
+      let left = matched;
+      let money = 0;
+      let used = 0;
+      for (const t of side) {
+        const q = Math.min(left, t.qty);
+        left -= q;
+        const charges = Math.max(0, t.charges ?? 0);
+        money += q * t.price + (charges * q) / t.qty * (t.side === 'buy' ? 1 : -1);
+        if (q >= t.qty - 1e-9) used++;
+        else if (q > 0) delivery.push({ ...t, qty: t.qty - q, charges: charges * (1 - q / t.qty) });
+        if (q <= 0) delivery.push(t);
+      }
+      return { money, used };
+    };
+    const b = take(buys);
+    const sl = take(sells);
+    const first = list[0]!;
+    intraday.push({ book: first.book, key: first.key, symbol: first.symbol, name: first.name ?? first.symbol, date: first.date, qty: matched, cost: b.money, pnl: sl.money - b.money, txns: b.used + sl.used });
+  }
+  return { delivery: delivery.sort(order), intraday };
+}
+
+const blank = (t: Pick<Txn, 'book' | 'key' | 'symbol' | 'name' | 'date'>): Position => ({ book: t.book, key: t.key, symbol: t.symbol, name: t.name ?? t.symbol, qty: 0, avg: 0, invested: 0, realized: 0, soldCost: 0, status: 'EXITED', openedOn: null, lastDate: t.date, target: null, stop: null, boughtToday: { qty: 0, cost: 0 }, oversold: false, trades: 0 });
+
 export function holdingsOf(txns: readonly Txn[], today?: string): Position[] {
   const map = new Map<string, Position>();
-  for (const t of [...txns].sort(order)) {
-    if (!(t.qty > 0) || !(t.price > 0)) continue;
+  const { delivery, intraday } = splitIntraday(txns);
+  // Intraday results are realized right away and keep the stock on the list even when nothing else is held.
+  for (const m of intraday) {
+    const id = idOf(m);
+    const h = map.get(id) ?? blank(m);
+    map.set(id, h);
+    h.realized += m.pnl;
+    h.soldCost += m.cost;
+    h.trades += m.txns;
+    if (m.date > h.lastDate) h.lastDate = m.date;
+    if (m.name) h.name = m.name;
+  }
+  for (const t of delivery) {
     const id = idOf(t);
     let h = map.get(id);
     if (!h) {
-      h = { book: t.book, key: t.key, symbol: t.symbol, name: t.name ?? t.symbol, qty: 0, avg: 0, invested: 0, realized: 0, status: 'EXITED', openedOn: null, lastDate: t.date, target: null, stop: null, boughtToday: { qty: 0, cost: 0 }, oversold: false, trades: 0 };
+      h = blank(t);
       map.set(id, h);
     }
     h.trades++;
-    h.lastDate = t.date;
+    if (t.date > h.lastDate) h.lastDate = t.date;
     if (t.name) h.name = t.name;
     const charges = Math.max(0, t.charges ?? 0);
     if (t.side === 'buy') {
@@ -99,6 +177,7 @@ export function holdingsOf(txns: readonly Txn[], today?: string): Position[] {
       if (q <= 0) continue;
       const avg = h.invested / h.qty;
       h.realized += q * t.price - charges - q * avg;
+      h.soldCost += q * avg;
       h.invested -= q * avg;
       h.qty -= q;
       if (today && t.date >= today) h.boughtToday.qty = Math.min(h.boughtToday.qty, h.qty);
@@ -115,6 +194,7 @@ export function holdingsOf(txns: readonly Txn[], today?: string): Position[] {
     h.avg = h.qty > 0 ? h.invested / h.qty : 0;
     h.invested = round(h.invested);
     h.realized = round(h.realized);
+    h.soldCost = round(h.soldCost);
   }
   return [...map.values()].sort((a, b) => (a.status === b.status ? a.name.localeCompare(b.name) : a.status === 'OPEN' ? -1 : 1));
 }
@@ -162,6 +242,8 @@ export interface PortfolioSummary {
   absoluteReturn: number;
   absoluteReturnPct: number | null;
   cashFromSales: number;
+  /** Profit or loss of same-day buy/sell pairs (not part of capital invested). */
+  intradayPnl: number;
   dayPnl: number;
   dayPct: number | null;
   /** XIRR per year, %; null when it cannot be solved. */
@@ -197,7 +279,10 @@ export function xirr(flows: readonly { date: string; amount: number }[]): number
 
 export function summarize(txns: readonly Txn[], valued: readonly ValuedPosition[], today: string): PortfolioSummary {
   // The sheet sorts by date, then by row, so a sell written above a buy on the same day comes first.
-  const sorted = [...txns].filter((t) => t.qty > 0 && t.price > 0).sort(order);
+  // Intraday pairs are left out of capital (they may be on margin); only their profit or loss is added back below.
+  const { delivery: sorted, intraday } = splitIntraday(txns);
+  const intradayPnl = intraday.reduce((s, m) => s + m.pnl, 0);
+  const intradayToday = intraday.filter((m) => m.date === today).reduce((s, m) => s + m.pnl, 0);
   let net = 0;
   let peak = 0;
   const flows: { date: string; amount: number }[] = [];
@@ -212,7 +297,7 @@ export function summarize(txns: readonly Txn[], valued: readonly ValuedPosition[
   const currentValue = open.reduce((s, h) => s + (h.value ?? h.invested), 0);
   const unrealized = open.reduce((s, h) => s + (h.unrealized ?? 0), 0);
   const realized = valued.reduce((s, h) => s + h.realized, 0);
-  const dayPnl = open.reduce((s, h) => s + (h.dayPnl ?? 0), 0);
+  const dayPnl = open.reduce((s, h) => s + (h.dayPnl ?? 0), 0) + intradayToday;
   // Sheet: base = value now + today's sale money (of stocks still held and priced) - today's P&L.
   const pricedHeld = new Set(open.filter((h) => h.dayPnl != null).map((h) => idOf(h)));
   const soldToday = sorted.filter((t) => t.side === 'sell' && t.date === today && pricedHeld.has(idOf(t))).reduce((s, t) => s + t.qty * t.price - Math.max(0, t.charges ?? 0), 0);
@@ -221,7 +306,7 @@ export function summarize(txns: readonly Txn[], valued: readonly ValuedPosition[
   const days = since ? Math.max(0, Math.round((toTime(today) - toTime(since)) / dayMs)) : 0;
   const cashFromSales = Math.max(0, peak - net);
   // Sheet: absolute return = current value + cash from sales - capital invested.
-  const abs = currentValue + cashFromSales - peak;
+  const abs = currentValue + cashFromSales - peak + intradayPnl;
   // XIRR: money in on each buy date, money out on each sell date (already in `flows`), and what is still held counted
   // as received today. The sheet also adds cash from sales to this last flow, which counts every sale twice and
   // inflates the figure, so it is deliberately not copied here.
@@ -236,6 +321,7 @@ export function summarize(txns: readonly Txn[], valued: readonly ValuedPosition[
     absoluteReturn: round(abs),
     absoluteReturnPct: peak ? (abs / peak) * 100 : null,
     cashFromSales: round(cashFromSales),
+    intradayPnl: round(intradayPnl),
     dayPnl: round(dayPnl),
     dayPct: dayBase > 0 ? (dayPnl / dayBase) * 100 : null,
     xirr: xirr(flows),

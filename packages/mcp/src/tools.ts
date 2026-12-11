@@ -604,7 +604,7 @@ const portfolioReview: ToolDef = {
       if (!(qty > 0) || !(avg > 0) || !str(h.symbol).trim()) { invalid.push(`holding ${JSON.stringify(h)}`); continue; }
       const r = lookup(str(h.symbol));
       const sym = r?.sym ?? str(h.symbol).trim().toUpperCase();
-      direct.push({ book: 'real', key: r?.key ?? null, symbol: sym, name: r?.name ?? sym, qty, avg, invested: Math.round(qty * avg * 100) / 100, realized: 0, status: 'OPEN', openedOn: null, lastDate: today, target: optNum(h.target), stop: optNum(h.stop), boughtToday: { qty: 0, cost: 0 }, oversold: false, trades: 1 });
+      direct.push({ book: 'real', key: r?.key ?? null, symbol: sym, name: r?.name ?? sym, qty, avg, invested: Math.round(qty * avg * 100) / 100, realized: 0, soldCost: 0, status: 'OPEN', openedOn: null, lastDate: today, target: optNum(h.target), stop: optNum(h.stop), boughtToday: { qty: 0, cost: 0 }, oversold: false, trades: 1 });
       txns.push({ book: 'real', key: r?.key ?? null, symbol: sym, side: 'buy', qty, price: avg, date: today });
     }
     const positions = [...fromTxns, ...direct];

@@ -141,6 +141,7 @@ export function TradeDialog({ book, onClose, initial, held }: { book: Book; onCl
   const [targetMode, setTargetMode] = useState<'abs' | 'pct'>('abs');
   const [stopMode, setStopMode] = useState<'abs' | 'pct'>('abs');
   const [note, setNote] = useState('');
+  const [short, setShort] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const live = useLiveQuotes(stock?.key ? [stock.key] : [], market.tokenValid && !!stock?.key);
   const ltp = live.data?.quotes.find((x) => x.key === stock?.key)?.ltp ?? null;
@@ -165,7 +166,7 @@ export function TradeDialog({ book, onClose, initial, held }: { book: Book; onCl
     if (!stock) return setErr('Pick a stock.');
     if (!(q > 0)) return setErr('Enter a quantity above 0.');
     if (!(price > 0)) return setErr(priceMode === 'live' ? 'No live price right now: switch to a manual price.' : 'Enter a price above 0.');
-    if (side === 'sell' && q > openQty + 1e-9) return setErr(openQty ? `You hold ${openQty} ${stock.sym}: you cannot sell ${q}.` : `You hold no ${stock.sym} in ${book === 'real' ? 'your portfolio' : 'paper trades'}.`);
+    if (side === 'sell' && q > openQty + 1e-9 && !short) return setErr(openQty ? `You hold ${openQty} ${stock.sym}: you cannot sell ${q}. For an intraday short sell, tick the box below.` : `You hold no ${stock.sym} in ${book === 'real' ? 'your portfolio' : 'paper trades'}. For an intraday short sell, tick the box below.`);
     if (date > todayIst()) return setErr('The date cannot be in the future.');
     if (side === 'buy' && targetPx != null && targetPx <= price) return setErr('The target must be above your buy price.');
     if (side === 'buy' && stopPx != null && stopPx >= price) return setErr('The stop loss must be below your buy price.');
@@ -193,6 +194,12 @@ export function TradeDialog({ book, onClose, initial, held }: { book: Book; onCl
         </div>
         <Field label="Stock"><StockPicker value={stock} onPick={setStock} autoFocus={!stock} /></Field>
         {stock && openQty > 0 && <p className="-mt-2 text-xs text-muted">You hold <b className="text-fg">{openQty}</b> at an average of {rupees(pos!.avg)}.{side === 'sell' && <button type="button" className="ml-2 font-semibold text-accent" onClick={() => setQty(String(openQty))}>Sell all</button>}</p>}
+        {side === 'sell' && stock && q > openQty + 1e-9 && (
+          <label className="-mt-2 flex items-start gap-2 text-xs text-muted">
+            <input type="checkbox" checked={short} onChange={(e) => setShort(e.target.checked)} className="mt-0.5 size-4 accent-[var(--accent)]" />
+            <span><b className="text-fg">Intraday short sell.</b> You sold first and buy back the same day. Add the buy afterwards with the same date: the pair is counted as profit or loss only, never as capital invested.</span>
+          </label>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Quantity"><input inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value.replace(/[^\d.]/g, ''))} className={inputCls} placeholder="0" /></Field>
           <Field label="Date"><input type="date" value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} className={inputCls} /></Field>

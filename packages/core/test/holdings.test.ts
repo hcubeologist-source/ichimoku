@@ -152,7 +152,7 @@ describe('parseAmount with a mangled rupee sign', () => {
   });
 });
 
-describe('summary matches the sheet (same-day trades in row order)', () => {
+describe('summary follows the sheet, except that same-day trades are intraday', () => {
   const csv = `Date,Stock Name,Symbol,Action,Quantity,Price
 21-Sep-26,"National Stock Exchange of India",BOM:544937,Buy,8,1785.00
 28-Oct-26,"Jio Platforms",NSE:JPL,Buy,12,1350.30
@@ -180,9 +180,11 @@ describe('summary matches the sheet (same-day trades in row order)', () => {
     const px: Record<string, number> = { 'NSE:APOLLOTYRE': 435, 'NSE:ATHERENERG': 2035, 'NSE:FIEMIND': 2130.1, 'NSE:GPPL': 170.01, 'NSE:SETL': 406.1 };
     const valued = valueHoldings(holdingsOf(txns, '2026-12-10'), (h) => ({ ltp: px[h.symbol] ?? 0, prevClose: null }));
     const s = summarize(txns, valued, '2026-12-10');
-    expect(s.capitalInvested).toBeCloseTo(74862.35, 2);
-    expect(s.cashFromSales).toBeCloseTo(35134.35, 2);
+    // Same-day pairs (Ghcl, Rainbow) are intraday: out of capital, in the return. The sheet counted them as capital (74,862).
+    expect(s.capitalInvested).toBeCloseTo(56598.3, 2);
+    expect(s.cashFromSales).toBeCloseTo(17167.6, 2);
     expect(s.realized).toBeCloseTo(5998.9, 1);
+    expect(s.intradayPnl).toBeCloseTo(-297.3, 1);
     expect(s.absoluteReturn).toBeCloseTo(s.currentValue - 39728, 1);
   });
 });
@@ -201,5 +203,41 @@ describe("day's P&L for shares bought in the current session", () => {
   it('trades after the last session (before the next open) also count from the price paid', () => {
     const h = holdingsOf([t({ symbol: 'Q', side: 'buy', qty: 5, price: 1150, date: '2026-12-11' })], '2026-12-10');
     expect(valueHoldings(h, () => ({ ltp: 1100, prevClose: 1000 }))[0]!.dayPnl).toBe(-250);
+  });
+});
+
+describe('intraday and short sells', () => {
+  const T = (side: 'buy' | 'sell', qty: number, price: number, date: string, extra = {}) => ({ book: 'real' as const, key: 'NSE_EQ|X', symbol: 'X', side, qty, price, date, ...extra });
+
+  it('a same-day buy and sell is realized but never counts as capital invested', () => {
+    const txns = [T('buy', 10, 100, '2026-12-01'), T('buy', 100, 50, '2026-12-02'), T('sell', 100, 52, '2026-12-02')];
+    const hs = holdingsOf(txns, '2026-12-03');
+    const h = hs[0]!;
+    expect(h.qty).toBe(10);
+    expect(h.realized).toBe(200);
+    const s = summarize(txns, valueHoldings(hs, () => ({ ltp: 100, prevClose: 100 })), '2026-12-03');
+    expect(s.capitalInvested).toBe(1000);
+    expect(s.intradayPnl).toBe(200);
+    expect(s.absoluteReturn).toBe(200);
+  });
+
+  it('a short sell covered by a buy the same day books the profit and leaves nothing open', () => {
+    const txns = [T('sell', 50, 200, '2026-12-03'), T('buy', 50, 195, '2026-12-03')];
+    const [h] = holdingsOf(txns, '2026-12-03');
+    expect(h!.status).toBe('EXITED');
+    expect(h!.realized).toBe(250);
+    expect(h!.oversold).toBe(false);
+    const s = summarize(txns, valueHoldings([h!], () => null), '2026-12-03');
+    expect(s.capitalInvested).toBe(0);
+    expect(s.absoluteReturn).toBe(250);
+    expect(s.dayPnl).toBe(250);
+  });
+
+  it('a partly closed day leaves the rest as a normal position and splits the charges', () => {
+    const txns = [T('buy', 10, 100, '2026-12-03', { charges: 10 }), T('sell', 4, 110, '2026-12-03', { charges: 4 })];
+    const [h] = holdingsOf(txns, '2026-12-04');
+    expect(h!.qty).toBe(6);
+    expect(h!.invested).toBe(606);
+    expect(h!.realized).toBeCloseTo(4 * 10 - 4 - 4, 6);
   });
 });
