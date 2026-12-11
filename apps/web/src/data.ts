@@ -93,13 +93,13 @@ export function useAllQuotes(enabled = true) {
       const err = query.state.error;
       if (err instanceof ApiError && err.code === 'rate_limited') return Math.max(20_000, (Number(err.detail?.retryAfterSec) || 0) * 1000 + 2_000);
       if (typeof document !== 'undefined' && document.hidden) return 120_000;
-      return market.open ? 10_000 : 5 * 60_000;
+      return market.open ? 20_000 : 5 * 60_000;
     },
     // Alerts keep evaluating in a background tab, every 2 minutes.
     refetchIntervalInBackground: true,
     retry: (n, e) => n < 1 && !(e instanceof ApiError && ['token_invalid', 'no_credentials', 'rate_limited'].includes(e.code)),
     retryDelay: 2000,
-    staleTime: 8_000,
+    staleTime: 16_000,
     placeholderData: (p) => p,
     select: (a) => {
       const m = new Map<string, Quote>();
@@ -204,7 +204,9 @@ export const candlesQuery = (key: string, days = 400) => ({
   queryKey: ['candles', key, days],
   queryFn: () => api<CandlesPayload>(`/api/market/candles/${encodeURIComponent(key)}?days=${days}`, { timeoutMs: 12_000 }),
   staleTime: 5 * 60_000,
-  retry: false as const,
+  // A rate-limit refusal is temporary: wait out what the server asked for and try again by itself (up to 4 times).
+  retry: (n: number, e: unknown) => n < 4 && e instanceof ApiError && e.code === 'rate_limited',
+  retryDelay: (n: number, e: unknown) => Math.min(30_000, Math.max(4_000, (Number(e instanceof ApiError ? e.detail?.retryAfterSec : 0) || 0) * 1000) + n * 2_000),
 });
 export const useCandles = (key: string, days = 400) => useQuery(candlesQuery(key, days));
 

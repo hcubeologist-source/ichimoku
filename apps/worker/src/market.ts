@@ -190,11 +190,11 @@ let allMemory: AllQuotes | null = null;
  */
 export async function allQuotes(c: Ctx): Promise<AllQuotes | null> {
   const now = Date.now();
-  if (allMemory && now - allMemory.asof < 8_000) return allMemory;
+  if (allMemory && now - allMemory.asof < 18_000) return allMemory;
   if (allInflight) return allInflight;
   const keys = [...INDEX_KEYS, ...(await universeKeys(c))];
   const run = async () => {
-    const r = await withApi(c, (api) => cached(c, 10, async (): Promise<AllQuotes> => {
+    const r = await withApi(c, (api) => cached(c, 20, async (): Promise<AllQuotes> => {
       const out: Quote[] = [];
       for (let i = 0; i < keys.length; i += 500) out.push(...(await quotesFor(c, api, keys.slice(i, i + 500))).quotes);
       const votes = new Map<string, number>();

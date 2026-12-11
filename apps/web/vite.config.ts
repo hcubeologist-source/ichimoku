@@ -12,8 +12,12 @@ export default defineConfig({
       // Registered by hand in main.tsx so a new deploy reloads the open page at once.
       injectRegister: false,
       manifest: {
-        name: 'Ichimoku Scanner',
+        id: '/',
+        name: 'Ichimoku Desk',
         short_name: 'Ichimoku',
+        scope: '/',
+        orientation: 'portrait-primary',
+        categories: ['finance'],
         display: 'standalone',
         background_color: '#000000',
         theme_color: '#000000',
