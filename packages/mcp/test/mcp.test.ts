@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SnapshotRow, TradePlan } from '@ichimoku/core';
-import { handleBody, handleRpc, type DataSource, type Snapshot } from '../src';
+import { handleBody, handleRpc, type Account, type DataSource, type Snapshot } from '../src';
 
 const row = (sym: string, o: Partial<SnapshotRow> = {}): SnapshotRow => ({
   key: `NSE_EQ|${sym}`, sym, name: `${sym} Ltd`, ex: 'NSE', close: 100, date: '2026-12-09', prevClose: 99, score: 6, band: 'STRONG_BULLISH', conf: 1,
@@ -49,7 +49,7 @@ describe('mcp protocol', () => {
     expect(await v('1999-01-01')).toBe('2025-11-25');
     expect(await handleRpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, ds)).toBeNull();
     const tools = await handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, ds);
-    expect((tools!.result as { tools: { name: string }[] }).tools.map((t) => t.name)).toEqual(['market_overview', 'top_buys', 'find_setups', 'momentum_scan', 'explain_metrics', 'analyze_stock', 'check_position', 'portfolio_review', 'trend_health', 'fno_setups', 'compare_stocks', 'search_stocks', 'market_news']);
+    expect((tools!.result as { tools: { name: string }[] }).tools.map((t) => t.name)).toEqual(['my_watchlist', 'my_daily_pnl', 'market_overview', 'top_buys', 'find_setups', 'momentum_scan', 'explain_metrics', 'analyze_stock', 'check_position', 'portfolio_review', 'trend_health', 'fno_setups', 'compare_stocks', 'search_stocks', 'market_news']);
     const batch = await handleBody([{ jsonrpc: '2.0', id: 3, method: 'ping' }, { jsonrpc: '2.0', method: 'notifications/cancelled' }], ds);
     expect(batch).toEqual([{ jsonrpc: '2.0', id: 3, result: {} }]);
     const prompt = await handleRpc({ jsonrpc: '2.0', id: 4, method: 'prompts/get', params: { name: 'discuss_opportunities', arguments: { focus: 'banks' } } }, ds);
@@ -155,5 +155,42 @@ describe('mcp protocol', () => {
     expect(sum.needs_action).toEqual(['ALPHA: stop', 'BEAR: exit']);
     expect((r.invalid_rows as string[]).length).toBe(1);
     expect((await call('portfolio_review', {})).error).toMatch(/holdings/);
+  });
+});
+
+describe('signed-in connection (personal key)', () => {
+  const acct: Account = {
+    name: 'Asha',
+    trades: [
+      { book: 'real', key: 'NSE_EQ|ALPHA', symbol: 'ALPHA', name: 'ALPHA Ltd', side: 'buy', qty: 10, price: 90, date: '2026-12-01', charges: null, target: null, stop: 80 },
+      { book: 'real', key: 'NSE_EQ|BETA', symbol: 'BETA', name: 'BETA Ltd', side: 'sell', qty: 5, price: 100, date: '2026-12-02', charges: null, target: 90, stop: 105 },
+      { book: 'paper', key: 'NSE_EQ|DELTA', symbol: 'DELTA', name: 'DELTA Ltd', side: 'buy', qty: 1, price: 50, date: '2026-12-03', charges: null, target: null, stop: null },
+    ],
+    watchlist: [{ key: 'NSE_EQ|ALPHA', symbol: 'ALPHA', name: 'ALPHA Ltd', added_at: '2026-11-20T00:00:00Z', added_price: 80 }, { key: 'NSE_EQ|BETA', symbol: 'BETA', name: 'BETA Ltd', added_at: '2026-11-21T00:00:00Z', added_price: 95 }],
+    prefs: {},
+  };
+  const signed: DataSource = { ...ds, account: async () => acct };
+  const callAs = async (src: DataSource, name: string, args: Record<string, unknown> = {}) => {
+    const r = await handleRpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, src);
+    return (r!.result as { structuredContent: Record<string, unknown> }).structuredContent;
+  };
+
+  it('portfolio_review with no arguments reads the saved portfolio, shorts included', async () => {
+    const r = await callAs(signed, 'portfolio_review', {});
+    expect(r.account).toMatch(/Asha/);
+    const stocks = ((r.positions ?? r.holdings) as { symbol: string; qty: number }[]) ?? [];
+    expect(stocks.map((x) => x.symbol).sort()).toEqual(['ALPHA', 'BETA']);
+    expect(stocks.find((x) => x.symbol === 'BETA')!.qty).toBe(-5);
+  });
+  it('paper book is separate', async () => {
+    const r = await callAs(signed, 'portfolio_review', { book: 'paper' });
+    expect(JSON.stringify(r)).toContain('DELTA');
+    expect(JSON.stringify(r)).not.toContain('ALPHA');
+  });
+  it('watchlist and daily P&L need the key; without one they say how to connect', async () => {
+    expect((await callAs(signed, 'my_watchlist')).watchlist).toHaveLength(2);
+    expect(Array.isArray((await callAs(signed, 'my_daily_pnl')).days)).toBe(true);
+    expect((await callAs(ds, 'my_watchlist')).error).toBe('not_linked');
+    expect((await callAs(ds, 'portfolio_review', {})).message).toMatch(/personal key/);
   });
 });

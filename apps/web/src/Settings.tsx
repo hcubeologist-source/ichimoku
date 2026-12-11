@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { askPermission, notifySupported } from './Notifications';
 import { disablePush, enablePush, pushState, sendTestNotification, type PushState } from './push';
 import { api } from './api';
@@ -209,13 +209,71 @@ function PushRow() {
   );
 }
 
+interface McpKey { id: string; label: string; created_at: string; last_used_at: string | null }
+
+/** Personal keys: sign an AI assistant in to this account so it can read the portfolio, watchlist and booked P&L (read only). */
+function PersonalKeys({ site }: { site: string }) {
+  const qc = useQueryClient();
+  const keys = useQuery({ queryKey: ['mcp-keys'], queryFn: async () => { const { data, error } = await sb.from('mcp_tokens').select('id,label,created_at,last_used_at').order('created_at'); if (error) throw error; return data as McpKey[]; } });
+  const [fresh, setFresh] = useState<{ url: string; label: string } | null>(null);
+  const [label, setLabel] = useState('Claude');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const create = async () => {
+    setBusy(true);
+    setErr(null);
+    const { data, error } = await sb.rpc('create_mcp_token', { p_label: label });
+    setBusy(false);
+    if (error) return setErr(error.message);
+    setFresh({ url: `${site}/api/mcp/k/${data as string}`, label });
+    void qc.invalidateQueries({ queryKey: ['mcp-keys'] });
+  };
+  const remove = async (id: string) => {
+    await sb.from('mcp_tokens').delete().eq('id', id);
+    setFresh(null);
+    void qc.invalidateQueries({ queryKey: ['mcp-keys'] });
+  };
+  return (
+    <div className="mt-6 border-t border-line pt-5">
+      <div className="text-sm font-semibold">Sign the assistant in to your account</div>
+      <p className="mt-1 text-xs text-muted">Create a personal key and add the connector with the private URL it gives you. The assistant can then read your portfolio, paper trades, watchlist and booked P&L (read only, it never trades) and guide you from them. Anyone with that URL can read your data: keep it private and delete the key if it leaks.</p>
+      {fresh && (
+        <div className="mt-3 rounded-lg border border-accent/40 bg-accent/5 p-3">
+          <div className="text-xs font-semibold">Your private URL for "{fresh.label}" (shown once, copy it now)</div>
+          <div className="mt-2 flex gap-2">
+            <input readOnly value={fresh.url} onFocus={(e) => e.target.select()} className={cx(inputCls, 'font-mono text-xs')} aria-label="Private MCP URL" />
+            <Button onClick={() => navigator.clipboard?.writeText(fresh.url).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}>{copied ? Icons.check : Icons.copy}{copied ? 'Copied' : 'Copy'}</Button>
+          </div>
+        </div>
+      )}
+      <ul className="mt-3 divide-y divide-line/70 text-sm">
+        {(keys.data ?? []).map((k) => (
+          <li key={k.id} className="flex items-center gap-3 py-2">
+            <span className="font-semibold">{k.label}</span>
+            <span className="text-xs text-muted">created {k.created_at.slice(0, 10)}{k.last_used_at ? `, last used ${ago(Date.parse(k.last_used_at))}` : ', never used'}</span>
+            <Button variant="ghost" className="ml-auto" onClick={() => void remove(k.id)}>Delete</Button>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-3 flex flex-wrap items-end gap-2">
+        <Field label="Name"><input value={label} maxLength={40} onChange={(e) => setLabel(e.target.value)} className={cx(inputCls, 'w-44')} /></Field>
+        <Button variant="primary" disabled={busy} onClick={() => void create()}>{busy ? 'Creating' : 'Create key'}</Button>
+      </div>
+      {err && <p role="alert" className="mt-2 text-xs font-semibold text-bear">{err}</p>}
+    </div>
+  );
+}
+
 function McpSettings() {
-  const url = `${location.origin.includes('localhost') ? 'https://ichimoku.hcubist.com' : location.origin}/api/mcp`;
+  const site = location.origin.includes('localhost') ? 'https://ichimoku.hcubist.com' : location.origin;
+  const url = `${site}/api/mcp`;
+  const signedIn = !!useSession((s) => s.session);
   const [copied, setCopied] = useState(false);
   return (
     <Card id="mcp">
       <SectionTitle sub="Ask Claude, ChatGPT, Cursor or any MCP client about setups, a stock or your holdings, using the same numbers as this app. Read only: it never places orders.">AI assistants (MCP)</SectionTitle>
-      <Field label="Server URL (Streamable HTTP, no sign-in needed)">
+      <Field label="Public server URL (market data only, no sign-in)">
         <div className="flex gap-2">
           <input readOnly value={url} onFocus={(e) => e.target.select()} className={cx(inputCls, 'font-mono text-xs')} aria-label="MCP server URL" />
           <Button onClick={() => navigator.clipboard?.writeText(url).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}>{copied ? Icons.check : Icons.copy}{copied ? 'Copied' : 'Copy'}</Button>
@@ -226,7 +284,8 @@ function McpSettings() {
         <li><b className="text-fg">ChatGPT</b>: Settings, Connectors (developer mode), Create, paste the URL.</li>
         <li><b className="text-fg">Cursor / others</b>: add an MCP server of type "http" with this URL.</li>
       </ol>
-      <p className="mt-3 text-xs text-muted">Useful tools: top_buys (what to buy now, ranked by odds), portfolio_review (paste your holdings for health and next steps), analyze_stock, check_position, fno_setups, market_overview. If the connector shows an old icon, remove and add it again.</p>
+      {signedIn && <PersonalKeys site={site} />}
+      <p className="mt-3 text-xs text-muted">Useful tools: top_buys (what to buy now, ranked by odds), portfolio_review (your saved portfolio once signed in, or paste holdings), my_watchlist, my_daily_pnl, analyze_stock, check_position, fno_setups, market_overview. If the connector shows an old icon, remove and add it again.</p>
     </Card>
   );
 }

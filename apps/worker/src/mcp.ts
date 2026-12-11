@@ -4,7 +4,7 @@
  * Read-only and serves the same public data as /api/scanner/snapshot, so it needs no login.
  */
 import { Hono } from 'hono';
-import { handleBody, serverInfoFor, type DataSource, type Snapshot } from '@ichimoku/mcp';
+import { handleBody, serverInfoFor, type Account, type DataSource, type Snapshot } from '@ichimoku/mcp';
 import { completedBars, type Candle, type EventCheck, type NewsItem, type OptionChain, type Quote } from '@ichimoku/core';
 import type { AppEnv } from './env';
 import { allQuotes, expandAll, market } from './market';
@@ -15,6 +15,26 @@ let parsed: { updatedAt: number; data: Snapshot } | null = null;
 
 export const mcp = new Hono<AppEnv>();
 
+/** Supabase holds the people's data. The key is the public (publishable) one: the lookup below is a function that only answers for a valid personal key. */
+const SUPABASE_URL = 'https://rqdpsnheptkbuixddcgx.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_A3Prreb6T8PDNCaI7VkVKA_BGcLQUVv';
+
+/** One person's trades, watchlist and alert settings for a personal key (Settings, AI assistants), or null for an unknown or revoked key. */
+async function fetchAccount(token: string): Promise<Account | null> {
+  if (!/^ichi_[0-9a-f]{48}$/.test(token)) return null;
+  try {
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/mcp_account`, {
+      method: 'POST',
+      headers: { apikey: SUPABASE_KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({ p_token: token }),
+    });
+    if (!r.ok) return null;
+    return (await r.json()) as Account | null;
+  } catch {
+    return null;
+  }
+}
+
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
@@ -23,13 +43,14 @@ const CORS = {
 };
 
 mcp.options('/', (c) => c.body(null, 204, CORS));
+mcp.options('/k/:key', (c) => c.body(null, 204, CORS));
 /**
  * GET. An MCP client asking for the server-initiated SSE stream (Accept: text/event-stream) gets 405: this server
  * never pushes, and the Streamable HTTP spec allows 405 for exactly that. Anything else (a browser, a connector UI or
  * favicon service looking at the URL) gets a small page or JSON naming the server and its icons, so it shows the
  * Ichimoku logo rather than the parent domain's.
  */
-mcp.get('/', (c) => {
+mcp.on('GET', ['/', '/k/:key'], (c) => {
   const origin = new URL(c.req.url).origin;
   const info = serverInfoFor(origin);
   const accept = c.req.header('accept') ?? '';
@@ -54,12 +75,17 @@ mcp.get('/', (c) => {
   return c.json({ name: info.name, title: info.title, version: info.version, description: info.description, websiteUrl: info.websiteUrl, icons: info.icons, transport: 'streamable-http', usage: 'POST JSON-RPC 2.0 messages to this URL' }, 200, headers);
 });
 
-mcp.post('/', async (c) => {
+mcp.on('POST', ['/', '/k/:key'], async (c) => {
   const db = c.env.DB;
+  // A personal key signs this connection in to one person: in the URL path (for connectors that only take a URL), as a
+  // Bearer token, or as ?key=. Without one the connection is the public, anonymous scanner.
+  const token = c.req.param('key') ?? /^Bearer (ichi_[0-9a-f]+)$/i.exec(c.req.header('authorization') ?? '')?.[1] ?? c.req.query('key');
+  let acct: Promise<Account | null> | undefined;
   const origin = new URL(c.req.url).origin;
   const sub = (path: string) => market.fetch(new Request(`${origin}${path}`), c.env, c.executionCtx);
   const ds: DataSource = {
     siteUrl: new URL(c.req.url).origin,
+    account: token ? () => (acct ??= fetchAccount(token)) : undefined,
     async snapshot() {
       if (!db) throw new Error('database not bound');
       const meta = await db.prepare('SELECT updated_at FROM blobs WHERE key = ?').bind('snapshot').first<{ updated_at: number }>();

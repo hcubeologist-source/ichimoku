@@ -9,7 +9,7 @@ import {
   hasHalfPoint, ichimokuDetail, isoIst, istDate, levelsOf, marketStatusOf, priceView, relevance, rvolOf, scoreBreakdown, setupMetrics,
   foSetup, setupStrength, signalHistory, stockTrades, stopOf, suggestedStops, targetBeforeStop, toBoardRow,
   foIdea, GLOSSARY, isFund, liveStage, momentumStart, premiumOf, scoreChange, sizeTiers, STAGE_LABEL, STAGE_ORDER,
-  actionFor, bestSetupOrder, EXTENDED_PCT, HEALTH_LABEL, HEALTH_RANK, healthOf, holdingsOf, relevanceOf, summarize, valueHoldings,
+  actionFor, bestSetupOrder, dailyRealized, EXTENDED_PCT, HEALTH_LABEL, HEALTH_RANK, healthOf, holdingsOf, relevanceOf, summarize, valueHoldings,
   type BoardRow, type Health, type MyStock, type PersonalKind, type Position, type Txn,
   type FoIdea, type FoPlay, type OptionChain,
   type Candle, type EventCheck, type Evidence, type ExpectationAccuracy, type MarketStatus, type NewsCheck, type NewsItem, type Quote,
@@ -33,6 +33,14 @@ export interface QuoteBatch {
   stale?: boolean;
 }
 
+/** The signed-in person behind a personal key: their own trades, watchlist and alert settings (read only). */
+export interface Account {
+  name: string | null;
+  trades: { book: 'real' | 'paper'; key: string | null; symbol: string; name: string | null; side: 'buy' | 'sell'; qty: number; price: number; date: string; charges: number | null; target: number | null; stop: number | null }[];
+  watchlist: { key: string; symbol: string; name: string | null; added_at: string; added_price: number | null }[];
+  prefs: Record<string, unknown>;
+}
+
 /** Where the data comes from: the Worker reads D1 and its own routes, the local server fetches the public API. */
 export interface DataSource {
   snapshot(): Promise<Snapshot>;
@@ -48,6 +56,8 @@ export interface DataSource {
   optionChain?(key: string, expiry: string): Promise<OptionChain>;
   /** Raw exchange status, e.g. NORMAL_OPEN. */
   marketStatus?(): Promise<string | null>;
+  /** The person this connection belongs to (a personal key was used), or null for the public connection. */
+  account?(): Promise<Account | null>;
   /** Base URL of the web app, for links. */
   siteUrl: string;
   /** Human-readable origin of the data, returned as `data_source`. */
@@ -541,8 +551,17 @@ const trendHealth: ToolDef = {
 type ActionKind = PersonalKind | 'hold';
 const ACTION_ORDER: Record<ActionKind, number> = { stop: 0, exit: 1, weak: 2, target: 3, hold: 4, strong: 5, momentum: 6, day: 7 };
 
+
+const NOT_LINKED = {
+  error: 'not_linked',
+  message: 'This connection is not signed in to a person. In the web app open Settings, AI assistants, create a personal key, and add the connector with the private URL shown there. Until then, pass holdings or transactions yourself.',
+};
+
+const txnsOf = (acct: Account, book: 'real' | 'paper'): Txn[] =>
+  acct.trades.filter((t) => t.book === book).map((t) => ({ book, key: t.key, symbol: t.symbol, name: t.name, side: t.side, qty: Number(t.qty), price: Number(t.price), date: String(t.date).slice(0, 10), charges: optNum(t.charges), target: optNum(t.target), stop: optNum(t.stop) }));
+
 interface HoldingIn { symbol: string; qty: number; avg_price: number; stop?: number | null; target?: number | null }
-interface TxnIn { date: string; symbol: string; side: string; qty: number; price: number; charges?: number | null; stop?: number | null; target?: number | null }
+interface TxnIn { date: string; symbol: string; side: string; qty: number; price: number; charges?: number | null; stop?: number | null; target?: number | null; key?: string | null }
 
 const portfolioReview: ToolDef = {
   name: 'portfolio_review',
@@ -554,6 +573,7 @@ const portfolioReview: ToolDef = {
   inputSchema: {
     type: 'object',
     properties: {
+      book: { type: 'string', enum: ['real', 'paper'], default: 'real', description: 'When this connection is signed in to a person and no holdings or transactions are given: their real portfolio or their paper trades' },
       holdings: {
         type: 'array',
         maxItems: 200,
@@ -573,8 +593,16 @@ const portfolioReview: ToolDef = {
   },
   async run(ds, a) {
     const hin = (Array.isArray(a.holdings) ? a.holdings : []) as HoldingIn[];
-    const tin = (Array.isArray(a.transactions) ? a.transactions : []) as TxnIn[];
-    if (!hin.length && !tin.length) return { error: 'Give holdings [{symbol, qty, avg_price}] or transactions [{date, symbol, side, qty, price}].' };
+    let tin = (Array.isArray(a.transactions) ? a.transactions : []) as TxnIn[];
+    let owner: string | null = null;
+    if (!hin.length && !tin.length) {
+      const acct = await ds.account?.();
+      if (!acct) return { ...NOT_LINKED, error: 'Give holdings [{symbol, qty, avg_price}] or transactions [{date, symbol, side, qty, price}], or sign this connection in to an account (Settings, AI assistants, personal key) so it reads the saved portfolio.' };
+      const book = str(a.book, 'real') === 'paper' ? 'paper' : 'real';
+      tin = txnsOf(acct, book).map((t) => ({ date: t.date, symbol: t.symbol, side: t.side, qty: t.qty, price: t.price, charges: t.charges, stop: t.stop, target: t.target, key: t.key }));
+      owner = `${acct.name ?? 'your account'} (${book === 'real' ? 'portfolio' : 'paper trades'})`;
+      if (!tin.length) return { account: owner, error: 'No trades recorded in this book yet.' };
+    }
     const s = await ds.snapshot();
     const invalid: string[] = [];
     const rowOf = new Map<string, SnapshotRow | undefined>();
@@ -593,7 +621,7 @@ const portfolioReview: ToolDef = {
       const price = num(t.price, NaN);
       const date = str(t.date).slice(0, 10);
       if (!side || !(qty > 0) || !(price > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !str(t.symbol).trim()) { invalid.push(`transaction ${JSON.stringify(t)}`); continue; }
-      const r = lookup(str(t.symbol));
+      const r = (t.key ? s.rows.find((x) => x.key === t.key) : undefined) ?? lookup(str(t.symbol));
       txns.push({ book: 'real', key: r?.key ?? null, symbol: r?.sym ?? str(t.symbol).trim().toUpperCase(), name: r?.name ?? null, side, qty, price, date, charges: optNum(t.charges), stop: optNum(t.stop), target: optNum(t.target) });
     }
     const fromTxns = holdingsOf(txns, today);
@@ -649,15 +677,17 @@ const portfolioReview: ToolDef = {
       if (!r || !b) {
         return { ...base, action_kind: 'unknown' as const, next_step: 'Not in today\'s scan (illiquid, renamed or a typo): check the symbol with search_stocks.', health: null, attention: 0, _order: 8, _w: p.weight ?? 0 };
       }
-      const h = healthOf(b, { stop: p.stop });
+      const short = p.qty < 0;
+      const h = healthOf(b, { stop: p.stop, short });
       const my: MyStock = { b, real: p, watched: true };
-      const stopHit = !!p.stop && b.ltp > 0 && b.ltp <= p.stop;
-      const targetHit = !!p.target && b.ltp >= p.target;
+      const stopHit = !!p.stop && b.ltp > 0 && (short ? b.ltp >= p.stop : b.ltp <= p.stop);
+      const targetHit = !!p.target && (short ? b.ltp <= p.target : b.ltp >= p.target);
       const kind: ActionKind = stopHit ? 'stop' : h.level === 'EXIT' ? 'exit' : h.level === 'WEAK' ? 'weak' : targetHit ? 'target' : h.level === 'STRONG' ? 'strong' : 'hold';
-      const trail = h.kijun != null && h.kijun < b.ltp ? r2(h.kijun) : null;
+      const trail = h.kijun != null && (short ? h.kijun > b.ltp : h.kijun < b.ltp) ? r2(h.kijun) : null;
       const rule = stopOf(r, b.ltp, plans.get(r.key)?.stopPct);
-      const below = [p.stop, trail, rule?.stop].filter((x): x is number => x != null && x > 0 && x < b.ltp);
-      const suggested = below.length ? Math.max(...below) : null;
+      // A long's stop sits below the price (raise it); a short's sits above (lower it).
+      const below = short ? [p.stop, trail].filter((x): x is number => x != null && x > b.ltp) : [p.stop, trail, rule?.stop].filter((x): x is number => x != null && x > 0 && x < b.ltp);
+      const suggested = below.length ? (short ? Math.min(...below) : Math.max(...below)) : null;
       const m = setupMetrics(r, { price: b.ltp });
       const next = kind === 'hold'
         ? `Hold: the trend is intact but not strong (${h.reasons.join('; ')}). Keep the stop at ${rs(suggested)}; do not add until the score is 6+ on a close.`
@@ -689,6 +719,7 @@ const portfolioReview: ToolDef = {
     for (const x of reviewed) byKind[x.action_kind] = (byKind[x.action_kind] ?? 0) + 1;
     const needs = reviewed.filter((x) => x._order <= ACTION_ORDER.target);
     return {
+      ...(owner ? { account: owner } : {}),
       as_of: isoIst(ctx.now),
       market_status: ctx.market,
       prices: ctx.quotes.size ? (ctx.stale ? 'last good quotes (provider refused fresh ones)' : 'live quotes') : `close of ${s.rows[0]?.date ?? istDate(s.asof)}`,
@@ -723,6 +754,54 @@ const portfolioReview: ToolDef = {
 };
 
 export const TOOLS: ToolDef[] = [
+  {
+    name: 'my_watchlist',
+    title: 'My watchlist',
+    description:
+      'The signed-in person\'s starred stocks with live price, today\'s change, trend health (STRONG / OK / WEAK / EXIT with reasons) and the move since they starred it. Only works when this connection uses a personal key (Settings, AI assistants in the web app); otherwise it says how to connect. Most urgent first.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    async run(ds) {
+      const acct = await ds.account?.();
+      if (!acct) return NOT_LINKED;
+      if (!acct.watchlist.length) return { account: acct.name, watchlist: [], note: 'The watchlist is empty.' };
+      const s = await ds.snapshot();
+      const keys = acct.watchlist.map((w) => w.key).filter((k) => s.rows.some((r) => r.key === k));
+      const ctx = await context(ds, keys);
+      const items = acct.watchlist.map((w) => {
+        const r = s.rows.find((x) => x.key === w.key);
+        if (!r) return { symbol: w.symbol, name: w.name, note: 'Not in today\'s scan (illiquid or renamed).', _o: 9 };
+        const q = ctx.quotes.get(r.key);
+        const b = toBoardRow(r, q, undefined);
+        const pv = priceView(r, q, { now: ctx.now, market: ctx.market, stale: ctx.stale });
+        const h = healthOf(b, {});
+        return {
+          symbol: r.sym, name: r.name, price: pv.price, today_pct: r2(pv.todayPct), price_is_live: pv.live,
+          starred_at: w.added_at.slice(0, 10), price_when_starred: w.added_price, since_starred_pct: w.added_price ? r2((pv.price / w.added_price - 1) * 100) : null,
+          ...healthView(h, b.ltp), stage: STAGE_LABEL[liveStage(b).stage].toLowerCase(), chart: `${ds.siteUrl}/stock/${encodeURIComponent(r.key)}`, _o: HEALTH_RANK[h.level],
+        };
+      });
+      items.sort((x, y) => x._o - y._o);
+      return { account: acct.name, as_of: isoIst(ctx.now), market_status: ctx.market, watchlist: items.map(({ _o, ...x }) => x), note: DISCLAIMER };
+    },
+  },
+  {
+    name: 'my_daily_pnl',
+    title: 'My daily P&L',
+    description:
+      'The signed-in person\'s booked profit or loss per trade date (the Daily P&L tab of the web app): for each date the total in rupees and %, and every trade of that day with its own P&L. Same rules as the portfolio (average cost, intraday pairs, shorts). Needs a personal key.',
+    inputSchema: { type: 'object', properties: { book: { type: 'string', enum: ['real', 'paper'], default: 'real' }, days: { type: 'number', minimum: 1, maximum: 120, default: 20, description: 'How many most recent trade dates' } }, additionalProperties: false },
+    async run(ds, a) {
+      const acct = await ds.account?.();
+      if (!acct) return NOT_LINKED;
+      const book = str(a.book, 'real') === 'paper' ? 'paper' : 'real';
+      const days = dailyRealized(txnsOf(acct, book)).slice(0, Math.min(120, Math.max(1, Math.round(num(a.days, 20)))));
+      return {
+        account: acct.name, book,
+        days: days.map((d) => ({ date: d.date, pnl: d.pnl, pnl_pct: r2(d.pct), trades: d.trades.map((t) => ({ symbol: t.txn.symbol, side: t.txn.side, qty: t.txn.qty, price: t.txn.price, value: t.value, pnl: t.pnl, return_pct: r2(t.pct) })) })),
+        note: 'pnl is booked profit or loss (sells and buy-backs); null means nothing was closed that day. Intraday pairs count as profit or loss only.',
+      };
+    },
+  },
   {
     name: 'market_overview',
     title: 'Market overview',
@@ -1307,7 +1386,7 @@ export const PROMPTS = [
       `1. Call market_overview and summarise the market status, regime and what it means for new long positions.\n` +
       `2. Call top_buys for the clean "what to buy now" list (confirmed, liquid, not extended, ranked by win chance x reward:risk). If it is short or empty, say so, then look at find_setups (view "starting", "fresh" or "pullback") for watchlist ideas. Shortlist 3-5 and, for each, explain score, stage, upside vs risk (reward_to_risk), win chance, how far it has already run, liquidity and the one-line reason. today_pct is signed: negative means down today.\n` +
       `3. Call analyze_stock on the shortlist: walk through the Ichimoku structure, the trade plan's failing gates, the entry zone, stop and target, levels, events and news risk.\n` +
-      `4. If I share my holdings or transactions, call portfolio_review first and lead with what needs action (stop hit, exit, weakening, target reached), with the suggested trailing stop for each. For one position with an entry, target and holding period, call check_position; for a quick health read of a list, trend_health.\n` +
+      `4. If this connection is signed in to my account, call portfolio_review (no arguments) and my_watchlist first; otherwise, if I share my holdings or transactions, call portfolio_review first and lead with what needs action (stop hit, exit, weakening, target reached), with the suggested trailing stop for each. For one position with an entry, target and holding period, call check_position; for a quick health read of a list, trend_health.\n` +
       `5. Be candid: the historical average result per trade across all signals is in market_overview; if it is negative or the regime is risk-off, say so and treat these as watchlist ideas, not buys. Check as_of and price_is_live before quoting a price.\n` +
       `6. End with a short table (symbol, entry zone, stop, target, risk %, reward:risk, win chance, plan status) and the questions I should answer before buying.\n\n` +
       `This is decision support, not investment advice; I make every decision.` +
