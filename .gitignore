@@ -10,3 +10,6 @@ coverage
 .DS_Store
 .secrets
 .cache
+
+# Offline research outputs (not part of the build)
+research/history-backtest/out/
