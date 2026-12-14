@@ -7,7 +7,7 @@ import { cx } from './ui';
 const tone = (n: number | null) => (n == null || Math.abs(n) < 0.005 ? 'text-muted' : n > 0 ? 'text-bull' : 'text-bear');
 const dateLabel = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}`;
 /** Charges taken on every buy and every sell, as a share of the trade value. */
-const CHARGE_RATE = 0.0005;
+const CHARGE_RATE = 0.0003;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const money = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${rupees(Math.abs(n))}`;
 
@@ -15,7 +15,7 @@ export function DailyPnlView({ txns }: { txns: Txn[] }) {
   const days = useMemo(() => dailyRealized(txns), [txns]);
   const [open, setOpen] = useState<string | null>(null);
   const [charges, setCharges] = useState(false);
-  // With charges on, each trade pays 0.05% of its value, and a day's figure is booked P&L less that day's charges.
+  // With charges on, each trade pays 0.03% of its value, and a day's figure is booked P&L less that day's charges.
   const view = useMemo(() => days.map((d) => {
     const trades = d.trades.map((t) => {
       const fee = charges ? r2(t.value * CHARGE_RATE) : 0;
@@ -32,7 +32,7 @@ export function DailyPnlView({ txns }: { txns: Txn[] }) {
   return (
     <>
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line/70 px-4 py-2.5 text-sm sm:px-5">
-      <label className="flex cursor-pointer items-center gap-2"><input type="checkbox" checked={charges} onChange={(e) => setCharges(e.target.checked)} className="size-4" />Deduct 0.05% charges on every buy and sell</label>
+      <label className="flex cursor-pointer items-center gap-2"><input type="checkbox" checked={charges} onChange={(e) => setCharges(e.target.checked)} className="size-4" />Deduct 0.03% charges on every buy and sell</label>
       {charges && <span className="text-xs text-muted">Charges in total: {rupees(totalFees)}</span>}
     </div>
     <ul>
