@@ -62,9 +62,9 @@ export function Book({ book }: { book: BookId }) {
         title={title}
         sub={viewAs && readOnly ? `Viewing ${viewAs.name} (read only)` : book === 'real' ? 'Your investments, valued live. Average-cost P&L, the same way as your sheet.' : 'Practice trades at live or chosen prices. Simulated only.'}
         actions={!readOnly && <>
-          {book === 'real' && <Button onClick={() => setDialog({ kind: 'import' })}>{Icons.upload} Import CSV</Button>}
-          {v.rows.length > 0 && <Button onClick={() => downloadText(`${book === 'real' ? 'portfolio' : 'paper'}-transactions.csv`, txnsToCsv(v.txns))}>{Icons.download} Export</Button>}
-          <Button variant="primary" onClick={() => setDialog({ kind: 'trade' })}>{Icons.plus} {book === 'real' ? 'Add transaction' : 'New paper trade'}</Button>
+          {book === 'real' && <Button size="sm" onClick={() => setDialog({ kind: 'import' })}>{Icons.upload} Import CSV</Button>}
+          {v.rows.length > 0 && <Button size="sm" onClick={() => downloadText(`${book === 'real' ? 'portfolio' : 'paper'}-transactions.csv`, txnsToCsv(v.txns))}>{Icons.download} Export</Button>}
+          <Button size="sm" variant="primary" onClick={() => setDialog({ kind: 'trade' })}>{Icons.plus} {book === 'real' ? 'Add transaction' : 'New paper trade'}</Button>
         </>}
       />
 
@@ -202,7 +202,7 @@ function HoldingsTable({ rows, book, sort, onSort, setSort, readOnly, onTrade }:
           const stock: Picked = { key: p.key, sym: p.symbol, name: p.name, ex: p.key?.startsWith('BSE') ? 'BSE' : 'NSE' };
           const short = p.qty < 0;
           return (
-            <li key={p.symbol + p.key} className="space-y-2.5 px-3 py-3 sm:px-5 md:bg-surface">
+            <li key={p.symbol + p.key} className="space-y-2 px-3 py-2.5 sm:px-5 md:bg-surface">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -222,25 +222,25 @@ function HoldingsTable({ rows, book, sort, onSort, setSort, readOnly, onTrade }:
                 <div><dt className="label !text-[10px]">Price</dt><dd>{p.ltp != null ? rupees(p.ltp) : <span className="text-xs text-muted">no price</span>} <span className={cx('text-xs', tone(p.dayPnl))}>{pct(p.dayPct)}</span></dd></div>
                 <div className="text-right"><dt className="label !text-[10px]">Value</dt><dd className="font-semibold">{p.value != null ? rupees(p.value) : '—'}</dd></div>
               </dl>
-              <div className="num grid grid-cols-2 gap-2 text-xs">
+              <div className="num grid grid-cols-2 gap-x-3 text-xs">
                 {([['Stop', p.stop, 'bear'], ['Target', p.target, 'bull']] as const).map(([label, price, t]) => {
                   const d = price && p.avg > 0 ? (price / p.avg - 1) * 100 : null;
                   return (
-                    <div key={label} className="flex items-baseline justify-between gap-2 rounded-lg bg-surface2 px-2.5 py-1.5">
+                    <div key={label} className="flex items-baseline gap-1.5 whitespace-nowrap">
                       <span className={cx('text-[10px] font-semibold uppercase tracking-wide', t === 'bull' ? 'text-bull' : 'text-bear')}>{label}</span>
-                      {price ? <span><b className="font-semibold">{rupees(price)}</b> <span className="text-[11px] text-muted">{d != null ? pct(d) : ''}</span></span> : <span className="text-muted">Not set</span>}
+                      {price ? <><b className="font-semibold">{rupees(price)}</b><span className="text-[11px] text-muted">{d != null ? pct(d) : ''}</span></> : <span className="text-muted">Not set</span>}
                     </div>
                   );
                 })}
               </div>
-              <div className="text-xs" title={h?.reasons.join('; ')}>
-                <div className="flex flex-wrap items-center gap-x-2">
+              <div className="flex items-center justify-between gap-2" title={h?.reasons.join('; ')}>
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs">
                   {h ? <><Dot tone={HEALTH_TONE[h.level]}>{HEALTH_TEXT[h.level]}</Dot><span className="text-muted">{short ? 'Bearish ' : ''}{h.score}/7</span></> : <span className="text-muted">Not scanned</span>}
-                  <span className="ml-auto text-muted">{p.weight != null ? `${p.weight.toFixed(1)}% of book` : ''}</span>
+                  {p.weight != null && <span className="text-muted">· {p.weight.toFixed(1)}%</span>}
                 </div>
-                {step && <p className="mt-1 leading-snug"><b className={cx(step.tone === 'bear' ? 'text-bear' : step.tone === 'warn' ? 'text-warn' : step.tone === 'bull' ? 'text-bull' : 'text-fg')}>{step.label}</b> <span className="text-muted">{step.text}</span></p>}
+                {actions(p, stock, 'shrink-0 [&_button]:min-h-8 [&_button]:px-3')}
               </div>
-              {actions(p, stock, 'flex w-full')}
+              {step && <p className="line-clamp-2 text-xs leading-snug" title={step.text}><b className={cx(step.tone === 'bear' ? 'text-bear' : step.tone === 'warn' ? 'text-warn' : step.tone === 'bull' ? 'text-bull' : 'text-fg')}>{step.label}</b> <span className="text-muted">{step.text}</span></p>}
             </li>
           );
         })}

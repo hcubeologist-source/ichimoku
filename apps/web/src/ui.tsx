@@ -68,8 +68,8 @@ export function Stat({ label, value, sub, tone, className }: { label: ReactNode;
   return (
     <div className={cx('min-w-0', className)}>
       <div className="label">{label}</div>
-      <div className={cx('num mt-1 truncate text-xl font-semibold tracking-tight', tone === 'bull' && 'text-bull', tone === 'bear' && 'text-bear', tone === 'warn' && 'text-warn')}>{value}</div>
-      {sub && <div className="num mt-0.5 truncate text-xs text-muted">{sub}</div>}
+      <div className={cx('num mt-0.5 truncate text-lg font-semibold tracking-tight sm:mt-1 sm:text-xl', tone === 'bull' && 'text-bull', tone === 'bear' && 'text-bear', tone === 'warn' && 'text-warn')}>{value}</div>
+      {sub && <div className="num mt-0.5 text-[11px] leading-snug text-muted sm:truncate sm:text-xs">{sub}</div>}
     </div>
   );
 }
@@ -77,7 +77,7 @@ export function Stat({ label, value, sub, tone, className }: { label: ReactNode;
 /** A row of KPI tiles separated by hairlines. */
 export function StatStrip({ children, cols = 4 }: { children: ReactNode; cols?: 2 | 3 | 4 | 5 | 6 }) {
   const c = { 2: 'sm:grid-cols-2', 3: 'sm:grid-cols-3', 4: 'sm:grid-cols-4', 5: 'sm:grid-cols-3 lg:grid-cols-5', 6: 'sm:grid-cols-3 lg:grid-cols-6' }[cols];
-  return <div className={cx('grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line', c, '[&>*]:bg-surface [&>*]:px-4 [&>*]:py-3.5')}>{children}</div>;
+  return <div className={cx('grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line', c, '[&>*]:bg-surface [&>*]:px-3 [&>*]:py-3 sm:[&>*]:px-4 sm:[&>*]:py-3.5')}>{children}</div>;
 }
 
 export const Skeleton = ({ className }: { className?: string }) => <div aria-hidden className={cx('skeleton', className)} />;
@@ -133,12 +133,12 @@ export function Field({ label, hint, error, children, className }: { label: Reac
 /** Segmented control (tabs that change one value). */
 export function Tabs<T extends string>({ value, options, onChange, className }: { value: T; options: readonly { id: T; label: ReactNode; count?: number }[]; onChange: (v: T) => void; className?: string }) {
   return (
-    <div role="tablist" className={cx('flex flex-wrap gap-x-1 border-b border-line', className)}>
+    <div role="tablist" className={cx('flex max-w-full gap-x-0.5 overflow-x-auto border-b border-line [scrollbar-width:none] sm:gap-x-1', className)}>
       {options.map((o) => (
         <button key={o.id} type="button" role="tab" aria-selected={value === o.id} onClick={() => onChange(o.id)}
-          className={cx('-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-semibold transition-colors', value === o.id ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg')}>
+          className={cx('-mb-px shrink-0 whitespace-nowrap border-b-2 px-2.5 py-2 text-sm sm:px-3 font-semibold transition-colors', value === o.id ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg')}>
           {o.label}
-          {o.count != null && <span className="num ml-1.5 rounded bg-surface2 px-1.5 py-px text-[11px] font-medium text-muted">{o.count}</span>}
+          {o.count != null && <span className="num ml-1.5 hidden rounded bg-surface2 px-1.5 py-px text-[11px] font-medium text-muted min-[420px]:inline">{o.count}</span>}
         </button>
       ))}
     </div>
