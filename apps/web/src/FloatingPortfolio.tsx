@@ -122,12 +122,12 @@ function Body({ win, size }: { win: Window; size: 'full' | 'compact' | 'strip' }
       {shown.map(({ p, tag, stopHit }) => {
         const short = p.qty < 0;
         return size === 'compact' ? (
-          <div key={p.symbol} className="rw c" onClick={() => go(p.key)}><div className={`sd ${short ? 'S' : 'L'}`} title={short ? 'Short' : 'Long'}>{short ? '▼' : '▲'}</div><span className="nm">{p.symbol}</span><span className={cls(p.unrealizedPct)}>{pct(p.unrealizedPct, 1)}</span></div>
+          <div key={p.symbol} className="rw c" onClick={() => go(p.key)}><div className={`sd ${short ? 'S' : 'L'}`} title={short ? 'Short' : 'Long'}>{short ? '▼' : '▲'}</div><span className="nm">{p.symbol}</span><span className={cls(p.unrealizedPct)}>{pct(p.unrealizedPct)}</span></div>
         ) : (
           <div key={p.symbol} className="rw" onClick={() => go(p.key)}>
             <div className={`sd ${short ? 'S' : 'L'}`} title={short ? 'Short' : 'Long'}>{short ? '▼' : '▲'}</div>
             <div><div className="nm">{p.symbol}{tag && <span className={stopHit ? 'tg tr' : 'tg tg2'}>{tag}</span>}</div><div className="m sm">{p.ltp != null ? p.ltp.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : '—'}</div></div>
-            <div className={`rt ${cls(p.unrealized)}`}><div>{signed(p.unrealized)}</div><div className="sm">{pct(p.unrealizedPct, 1)}</div></div>
+            <div className={`rt ${cls(p.unrealized)}`}><div>{signed(p.unrealized)}</div><div className="sm">{pct(p.unrealizedPct)}</div></div>
           </div>
         );
       })}
