@@ -25,6 +25,14 @@ export const useLive = create<LiveState>(() => ({ quotes: {}, status: 'idle', de
 const MAX_KEYS = 2000; // LTPC allows 5,000; keep headroom
 const set = (p: Partial<LiveState>) => useLive.setState(p);
 
+/** True while the floating portfolio widget is open: the app then keeps its feed and refreshes going even when its own window is minimized or hidden. */
+let keepAlive = false;
+export const isKeepAlive = () => keepAlive;
+export function setKeepAlive(on: boolean) {
+  keepAlive = on;
+  if (on) feed.wake();
+}
+
 class Feed {
   private ws: WebSocket | null = null;
   private refs = new Map<string, number>();
@@ -43,13 +51,19 @@ class Feed {
   constructor() {
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
-        if (document.hidden) this.hiddenTimer = setTimeout(() => this.close('hidden'), 60_000);
+        if (document.hidden) this.hiddenTimer = setTimeout(() => !keepAlive && this.close('hidden'), 60_000);
         else {
           if (this.hiddenTimer) clearTimeout(this.hiddenTimer);
           if (!this.ws && this.refs.size) this.connect();
         }
       });
     }
+  }
+
+  /** Reconnects a socket the hidden-tab rule closed (the widget was opened afterwards). */
+  wake() {
+    if (this.hiddenTimer) clearTimeout(this.hiddenTimer);
+    if (!this.ws && this.refs.size) this.connect();
   }
 
   acquire(keys: string[]) {
@@ -144,7 +158,7 @@ class Feed {
           const q = mergeTick(prev, { key: t.key, ltp: t.ltp, ts: t.ltt || msg.ts || now, prevClose: t.cp ?? undefined, open: t.open, high: t.high, low: t.low, volume: t.volume }, now);
           if (q) this.pending.set(t.key, q);
         }
-        if (msg.ticks.length && !this.raf) this.raf = requestAnimationFrame(() => this.flush());
+        if (msg.ticks.length && !this.raf) this.raf = document.hidden ? (setTimeout(() => this.flush(), 250) as unknown as number) : requestAnimationFrame(() => this.flush());
       } catch {
         /* a malformed frame is dropped, never shown */
       }

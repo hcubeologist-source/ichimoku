@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ApiError, api } from './api';
 import { useEffect, useMemo, useState } from 'react';
 import { snapshotStaleness, withPrevClose, type Candle, type Evidence, type ExpectationAccuracy, type NewsItem, type Quote, type RegimeResult, type SnapshotRow, type TradePlan } from '@ichimoku/core';
-import { useFeedKeys, useLive } from './live';
+import { isKeepAlive, useFeedKeys, useLive } from './live';
 
 export type FeedNews = NewsItem & { key: string; sym: string };
 
@@ -92,7 +92,7 @@ export function useAllQuotes(enabled = true) {
     refetchInterval: (query) => {
       const err = query.state.error;
       if (err instanceof ApiError && err.code === 'rate_limited') return Math.max(20_000, (Number(err.detail?.retryAfterSec) || 0) * 1000 + 2_000);
-      if (typeof document !== 'undefined' && document.hidden) return 120_000;
+      if (typeof document !== 'undefined' && document.hidden && !isKeepAlive()) return 120_000;
       return market.open ? 20_000 : 5 * 60_000;
     },
     // Alerts keep evaluating in a background tab, every 2 minutes.

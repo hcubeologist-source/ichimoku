@@ -6,9 +6,12 @@
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { create } from 'zustand';
+import { useMarket } from './data';
 import { pct, signed } from './format';
+import { setKeepAlive } from './live';
 import { useBook } from './positions';
 import { useUI } from './store';
 
@@ -79,6 +82,8 @@ export function FloatingPortfolio() {
     if (!win || !(win.document.hasFocus?.() ?? false)) return;
     try { win.resizeTo(SIZES[size].width, SIZES[size].height + (win.outerHeight - win.innerHeight)); } catch { /* needs user activation */ }
   }, [size, win]);
+  // While the widget is open the app must not wind down its feed because its own window is hidden.
+  useEffect(() => { setKeepAlive(!!win && enabled); return () => setKeepAlive(false); }, [win, enabled]);
   if (!win || !enabled) return null;
   return <Shell win={win}><Body win={win} size={size} /></Shell>;
 }
@@ -86,7 +91,16 @@ export function FloatingPortfolio() {
 function Body({ win, size }: { win: Window; size: 'full' | 'compact' | 'strip' }) {
   const v = useBook('real');
   const navigate = useNavigate();
+  const qc = useQueryClient();
+  const market = useMarket();
   const [now, setNow] = useState(() => new Date());
+  // The main window's timers are throttled to about one a minute once it is minimized; this window's are not, so it
+  // asks for fresh prices itself.
+  useEffect(() => {
+    const refresh = () => void qc.refetchQueries({ queryKey: ['quotes-all'] });
+    const i = win.setInterval(refresh, market.open ? 15_000 : 120_000);
+    return () => win.clearInterval(i);
+  }, [win, qc, market.open]);
   useEffect(() => { const i = win.setInterval(() => setNow(new Date()), 5000); return () => win.clearInterval(i); }, [win]);
   const s = v.summary;
   const open = v.positions.filter((p) => p.status === 'OPEN');
