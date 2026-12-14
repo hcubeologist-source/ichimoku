@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { FloatingPortfolio, PopOutButton } from './FloatingPortfolio';
 import { Link, Outlet, createRootRoute, createRoute, createRouter, lazyRouteComponent, useNavigate, useRouterState } from '@tanstack/react-router';
 import { InstallButton, InstallPrompt, PushPrompt } from './install';
 import { AdminOnly, DataBanner, ModeBadge, ReconnectBanner } from './components';
@@ -245,6 +246,7 @@ function Shell() {
             <button type="button" onClick={() => setDrawer(true)} aria-label="Open menu" className="grid size-10 shrink-0 place-items-center rounded-lg text-fg hover:bg-surface2 lg:hidden">{Icons.menu}</button>
             <GlobalSearch />
             <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1.5">
+              <PopOutButton />
               <MarketPill />
               <span className="hidden sm:block"><ThemeButton /></span>
               <InstallButton className="hidden sm:inline-flex" />
@@ -261,6 +263,7 @@ function Shell() {
           <div className="mx-auto w-full max-w-[1400px] px-3 py-4 sm:px-6 sm:py-6"><Outlet /></div>
         </main>
         <AlertEngine />
+        <FloatingPortfolio />
         <InstallPrompt ready={!!session} />
         <PushPrompt ready={!!session} />
         <nav aria-label="Primary mobile" className="grid shrink-0 grid-cols-5 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden">

@@ -16,8 +16,11 @@ export interface Settings {
   theme: 'dark' | 'light';
   /** User attests they check results/board-meeting dates themselves (no free source lists them). */
   userChecksEvents: boolean;
+  /** Floating portfolio widget (desktop Chrome/Edge): show the Pop out button, and the size last used. */
+  widget: boolean;
+  widgetSize: 'full' | 'compact' | 'strip';
 }
-export const DEFAULT_SETTINGS: Settings = { capital: 500_000, riskPct: 0.75, maxPositionPct: 20, theme: 'dark', userChecksEvents: false };
+export const DEFAULT_SETTINGS: Settings = { capital: 500_000, riskPct: 0.75, maxPositionPct: 20, theme: 'dark', userChecksEvents: false, widget: false, widgetSize: 'full' };
 
 interface UI {
   settings: Settings;

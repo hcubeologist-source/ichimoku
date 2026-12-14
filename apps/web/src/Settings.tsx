@@ -9,6 +9,7 @@ import { ago } from './format';
 import { useUI } from './store';
 import { sb, useIsAdmin, useSession } from './supabase';
 import { initials } from './initials';
+import { widgetSupported } from './FloatingPortfolio';
 import { Button, Card, Chip, Field, Icons, Notice, PageHeader, SectionTitle, cx, inputCls } from './ui';
 
 interface HealthFull {
@@ -38,6 +39,7 @@ const NAV = [
   ['alerts', 'Alerts'],
   ['mcp', 'AI assistants (MCP)'],
   ['trading', 'Capital and risk'],
+  ['widget', 'Floating widget'],
   ['appearance', 'Appearance'],
   ['data', 'Data and connection'],
 ] as const;
@@ -73,6 +75,21 @@ export function Settings() {
               <input type="checkbox" checked={settings.userChecksEvents} onChange={(e) => setSettings({ userChecksEvents: e.target.checked })} className="mt-0.5 size-4" />
               <span>I check results and board-meeting dates myself before entering.<span className="mt-0.5 block text-xs text-muted">No free source lists them, so that gate is otherwise unverified and nothing reaches BUY SETUP. Ex-dates (dividend, split, bonus) are still checked automatically.</span></span>
             </label>
+          </Card>
+
+          <Card id="widget">
+            <SectionTitle sub="A small always-on-top window with your holdings and P&L, visible over other apps even when this one is minimized.">Floating portfolio widget</SectionTitle>
+            {!widgetSupported() ? <Notice tone="warn">Needs desktop Chrome or Edge 116 or newer.</Notice> : <>
+              <label className="flex cursor-pointer items-start gap-3 text-sm">
+                <input type="checkbox" checked={settings.widget} onChange={(e) => setSettings({ widget: e.target.checked })} className="mt-0.5 size-4" />
+                <span>Show the Pop out button in the header<span className="mt-0.5 block text-xs text-muted">The browser only opens it from a click, so press Pop out once per session. Keep this tab open (minimizing is fine).</span></span>
+              </label>
+              <div className="mt-4 flex gap-2" role="group" aria-label="Widget size">
+                {([['full', 'Full list'], ['compact', 'Compact'], ['strip', 'Ticker strip']] as const).map(([id, label]) => (
+                  <button key={id} type="button" aria-pressed={settings.widgetSize === id} onClick={() => setSettings({ widgetSize: id })} className={cx('inline-flex min-h-10 items-center rounded-lg border px-4 text-sm font-semibold', settings.widgetSize === id ? 'border-accent bg-accent/10 text-fg' : 'border-line text-muted')}>{label}</button>
+                ))}
+              </div>
+            </>}
           </Card>
 
           <Card id="appearance">
