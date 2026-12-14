@@ -8,7 +8,6 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from '@tanstack/react-router';
 import { create } from 'zustand';
-import { healthOf } from '@ichimoku/core';
 import { pct, signed } from './format';
 import { useBook } from './positions';
 import { useUI } from './store';
@@ -53,7 +52,7 @@ const CSS = `
 .sd{width:22px;height:22px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:11px}
 .c .sd{width:18px;height:18px;font-size:9px}
 .L{background:#000;border:1px solid #4b4f58;color:#fff}.S{background:#3a2552;border:1px solid #3a2552;color:#c9a2ff}
-.tg{font-size:10px;padding:1px 6px;border-radius:5px;margin-left:6px;background:#4a3a14;color:#fbbf24;font-weight:400}
+.tg{font-size:10px;padding:1px 6px;border-radius:5px;margin-left:6px;font-weight:400}.tr{background:#4a1d1d;color:#f87171}.tg2{background:#12382a;color:#34d399}
 .nm{font-weight:600}.rt{text-align:right}.sm{font-size:11px}.foot{text-align:center;font-size:11px;padding:6px 0 2px;color:#8d93a0}
 .strip{display:flex;align-items:center;gap:10px;padding:14px 14px}
 `;
@@ -91,19 +90,20 @@ function Body({ win, size }: { win: Window; size: 'full' | 'compact' | 'strip' }
   useEffect(() => { const i = win.setInterval(() => setNow(new Date()), 5000); return () => win.clearInterval(i); }, [win]);
   const s = v.summary;
   const open = v.positions.filter((p) => p.status === 'OPEN');
+  // Higher to lower return %; a tag shows only once the price has reached or crossed the stop or the target.
   const rows = open.map((p) => {
-    const b = p.key ? v.board.get(p.key) : undefined;
-    const h = b && b.row.date ? healthOf(b, { stop: p.stop, short: p.qty < 0 }) : null;
-    const nearStop = h?.level === 'EXIT' || (p.stop != null && p.ltp != null && Math.abs(p.ltp - p.stop) / p.ltp < 0.02);
-    return { p, nearStop };
-  }).sort((a, b) => Math.abs(b.p.dayPnl ?? 0) - Math.abs(a.p.dayPnl ?? 0));
+    const short = p.qty < 0, l = p.ltp;
+    const stopHit = l != null && p.stop != null && (short ? l >= p.stop : l <= p.stop);
+    const targetHit = l != null && p.target != null && (short ? l <= p.target : l >= p.target);
+    return { p, tag: stopHit ? 'stop hit' : targetHit ? 'target hit' : null, stopHit };
+  }).sort((a, b) => (b.p.unrealizedPct ?? -Infinity) - (a.p.unrealizedPct ?? -Infinity));
   const cls = (n: number | null | undefined) => (n == null || n === 0 ? 'm' : n > 0 ? 'g' : 'r');
   const up = open.filter((p) => (p.dayPnl ?? 0) > 0).length, down = open.filter((p) => (p.dayPnl ?? 0) < 0).length;
-  const near = rows.filter((x) => x.nearStop).length;
+  const stops = rows.filter((x) => x.stopHit).length;
   const go = (key: string | null) => { if (!key) return; window.focus(); void navigate({ to: '/stock/$key', params: { key } }); };
 
   if (size === 'strip') return (
-    <div className="strip"><span className="t">P&amp;L</span><span className={`${cls(s.dayPnl)} nm`}>{signed(s.dayPnl)}</span><span className={cls(s.dayPnl)}>{pct(s.dayPct)}</span>{near > 0 && <><span className="m">·</span><span className="r sm">{near} near stop</span></>}</div>
+    <div className="strip"><span className="t">P&amp;L</span><span className={`${cls(s.dayPnl)} nm`}>{signed(s.dayPnl)}</span><span className={cls(s.dayPnl)}>{pct(s.dayPct)}</span>{stops > 0 && <><span className="m">·</span><span className="r sm">{stops} stop hit</span></>}</div>
   );
 
   const shown = size === 'compact' ? rows.slice(0, 3) : rows;
@@ -119,14 +119,14 @@ function Body({ win, size }: { win: Window; size: 'full' | 'compact' | 'strip' }
         <div className="m sm" style={{ marginBottom: 4 }}>{up} up · {down} down · {open.length} holdings</div>
       </> : <div className="hd"><span className={`${cls(s.dayPnl)} nm`} style={{ fontSize: 15 }}>{signed(s.dayPnl)}</span><span className={cls(s.dayPnl)}>{pct(s.dayPct)}</span></div>}
       {open.length === 0 && <div className="foot">No open holdings</div>}
-      {shown.map(({ p, nearStop }) => {
+      {shown.map(({ p, tag, stopHit }) => {
         const short = p.qty < 0;
         return size === 'compact' ? (
           <div key={p.symbol} className="rw c" onClick={() => go(p.key)}><div className={`sd ${short ? 'S' : 'L'}`} title={short ? 'Short' : 'Long'}>{short ? '▼' : '▲'}</div><span className="nm">{p.symbol}</span><span className={cls(p.unrealizedPct)}>{pct(p.unrealizedPct, 1)}</span></div>
         ) : (
           <div key={p.symbol} className="rw" onClick={() => go(p.key)}>
             <div className={`sd ${short ? 'S' : 'L'}`} title={short ? 'Short' : 'Long'}>{short ? '▼' : '▲'}</div>
-            <div><div className="nm">{p.symbol}{nearStop && <span className="tg">near stop</span>}</div><div className="m sm">{p.ltp != null ? p.ltp.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : '—'}</div></div>
+            <div><div className="nm">{p.symbol}{tag && <span className={stopHit ? 'tg tr' : 'tg tg2'}>{tag}</span>}</div><div className="m sm">{p.ltp != null ? p.ltp.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : '—'}</div></div>
             <div className={`rt ${cls(p.unrealized)}`}><div>{signed(p.unrealized)}</div><div className="sm">{pct(p.unrealizedPct, 1)}</div></div>
           </div>
         );
