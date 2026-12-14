@@ -146,9 +146,9 @@ export function SortHead<K extends string>({ k, sort, onSort, info, children, cl
 }
 
 /** Mobile sort control: the same sort state as the headers, as a select plus a direction toggle. */
-export function MobileSort<K extends string>({ sort, set, options }: { sort: SortState<K>; set: (s: SortState<K>) => void; options: Record<K, string> }) {
+export function MobileSort<K extends string>({ sort, set, options, className = 'sm:hidden' }: { sort: SortState<K>; set: (s: SortState<K>) => void; options: Record<K, string>; className?: string }) {
   return (
-    <div className="flex items-center gap-1 sm:hidden">
+    <div className={`flex items-center gap-1 ${className}`}>
       <select aria-label="Sort by" value={sort.key} onChange={(e) => set({ key: e.target.value as K, dir: 'desc' })} className="min-h-10 rounded-xl border border-line bg-surface2 px-2 text-sm">
         {(Object.keys(options) as K[]).map((k) => <option key={k} value={k}>{options[k]}</option>)}
       </select>
