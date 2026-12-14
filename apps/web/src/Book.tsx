@@ -20,6 +20,15 @@ const HEALTH_TEXT: Record<HealthLevel, string> = { STRONG: 'Strong', OK: 'Holdin
 const HEALTH_ORDER: Record<HealthLevel, number> = { EXIT: 0, WEAK: 1, OK: 2, STRONG: 3 };
 const sessionLabel = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 
+/** A blank bound means no limit; a row with no value never passes an active bound. */
+const inRange = (v: number | null | undefined, min: string, max: string) => {
+  const lo = min.trim() === '' ? null : Number(min), hi = max.trim() === '' ? null : Number(max);
+  if ((lo == null || Number.isNaN(lo)) && (hi == null || Number.isNaN(hi))) return true;
+  if (v == null) return false;
+  return (lo == null || Number.isNaN(lo) || v >= lo) && (hi == null || Number.isNaN(hi) || v <= hi);
+};
+const num = (v: string) => v.replace(/[^\d.-]/g, '').replace(/(?!^)-/g, '');
+
 type HoldSort = 'name' | 'value' | 'pnl' | 'pnlPct' | 'day' | 'weight' | 'health';
 type View = 'open' | 'daily' | 'exited' | 'ledger';
 
@@ -30,6 +39,7 @@ export function Book({ book }: { book: BookId }) {
   const [view, setView] = useState<View>('open');
   const [dialog, setDialog] = useState<null | { kind: 'trade'; initial?: { stock?: Picked; side?: 'buy' | 'sell'; qty?: number } } | { kind: 'import' }>(null);
   const [q, setQ] = useState('');
+  const [pnl, setPnl] = useState({ amtMin: '', amtMax: '', pctMin: '', pctMax: '' });
   const [showAttention, setShowAttention] = useState(false);
   const [health, setHealth] = useState<'all' | HealthLevel>('all');
   const { sort, toggle } = useSort<HoldSort>(`book-${book}`, { key: 'value', dir: 'desc' }, ['name', 'value', 'pnl', 'pnlPct', 'day', 'weight', 'health']);
@@ -47,10 +57,10 @@ export function Book({ book }: { book: BookId }) {
 
   const open = useMemo(() => {
     const s = q.trim().toUpperCase();
-    const list = enriched.filter((x) => x.p.status === 'OPEN' && (!s || x.p.symbol.toUpperCase().includes(s) || x.p.name.toUpperCase().includes(s)) && (health === 'all' || x.h?.level === health));
+    const list = enriched.filter((x) => x.p.status === 'OPEN' && (!s || x.p.symbol.toUpperCase().includes(s) || x.p.name.toUpperCase().includes(s)) && (health === 'all' || x.h?.level === health) && inRange(x.p.unrealized, pnl.amtMin, pnl.amtMax) && inRange(x.p.unrealizedPct, pnl.pctMin, pnl.pctMax));
     const get = (x: (typeof list)[number]) => sort.key === 'name' ? x.p.name : sort.key === 'value' ? x.p.value ?? x.p.invested : sort.key === 'pnl' ? x.p.unrealized : sort.key === 'pnlPct' ? x.p.unrealizedPct : sort.key === 'day' ? x.p.dayPnl : sort.key === 'weight' ? x.p.weight : x.h ? -HEALTH_ORDER[x.h.level] : null;
     return sortBy(list, get, sort.key === 'name' ? (sort.dir === 'desc' ? 'asc' : 'desc') : sort.dir);
-  }, [enriched, q, health, sort]);
+  }, [enriched, q, health, sort, pnl]);
   const exited = enriched.filter((x) => x.p.status === 'EXITED');
   const counts = { open: enriched.length - exited.length, exited: exited.length, ledger: v.rows.length };
   const attention = enriched.filter((x) => x.p.status === 'OPEN' && (x.h?.level === 'EXIT' || x.h?.level === 'WEAK'));
@@ -140,6 +150,9 @@ export function Book({ book }: { book: BookId }) {
                   <select value={health} onChange={(e) => setHealth(e.target.value as typeof health)} className={cx(inputCls, 'h-9 min-h-9 w-40')} aria-label="Filter by trend health">
                     <option value="all">All trend health</option><option value="STRONG">Strong</option><option value="OK">Holding</option><option value="WEAK">Weakening</option><option value="EXIT">Exit signal</option>
                   </select>
+                  <RangeFilter label="P&L ₹" lo={pnl.amtMin} hi={pnl.amtMax} onLo={(v) => setPnl((p) => ({ ...p, amtMin: num(v) }))} onHi={(v) => setPnl((p) => ({ ...p, amtMax: num(v) }))} />
+                  <RangeFilter label="Return %" lo={pnl.pctMin} hi={pnl.pctMax} onLo={(v) => setPnl((p) => ({ ...p, pctMin: num(v) }))} onHi={(v) => setPnl((p) => ({ ...p, pctMax: num(v) }))} />
+                  {(pnl.amtMin || pnl.amtMax || pnl.pctMin || pnl.pctMax) && <button type="button" className="text-xs font-semibold text-accent" onClick={() => setPnl({ amtMin: '', amtMax: '', pctMin: '', pctMax: '' })}>Clear</button>}
                 </div>
               )}
             </div>
@@ -155,6 +168,18 @@ export function Book({ book }: { book: BookId }) {
 
       {dialog?.kind === 'trade' && <TradeDialog book={book} onClose={() => setDialog(null)} initial={dialog.initial} held={held} />}
       {dialog?.kind === 'import' && <ImportDialog book={book} onClose={() => setDialog(null)} />}
+    </div>
+  );
+}
+
+function RangeFilter({ label, lo, hi, onLo, onHi }: { label: string; lo: string; hi: string; onLo: (v: string) => void; onHi: (v: string) => void }) {
+  const cls = cx(inputCls, 'h-9 min-h-9 w-20 text-center');
+  return (
+    <div className="flex items-center gap-1.5" role="group" aria-label={`Unrealized ${label} range`}>
+      <span className="text-xs text-muted">{label}</span>
+      <input inputMode="decimal" value={lo} onChange={(e) => onLo(e.target.value)} placeholder="Min" className={cls} aria-label={`${label} minimum`} />
+      <span className="text-muted">–</span>
+      <input inputMode="decimal" value={hi} onChange={(e) => onHi(e.target.value)} placeholder="Max" className={cls} aria-label={`${label} maximum`} />
     </div>
   );
 }
