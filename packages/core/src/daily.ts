@@ -10,6 +10,8 @@ export interface DayTrade {
   /** Booked by this trade; null when it only opens or adds to a position. */
   pnl: number | null;
   pct: number | null;
+  /** Cost basis of what this trade closed (the base of pct); null when it booked nothing. */
+  cost: number | null;
 }
 
 export interface TradeDay {
@@ -17,6 +19,8 @@ export interface TradeDay {
   /** Null on a day with nothing sold or covered. */
   pnl: number | null;
   pct: number | null;
+  /** Cost basis of everything closed that day (the base of pct). */
+  cost: number;
   trades: DayTrade[];
 }
 
@@ -38,12 +42,12 @@ export function dailyRealized(txns: readonly Txn[]): TradeDay[] {
     s.cost = h.soldCost;
     const day = days.get(t.date) ?? { date: t.date, pnl: null, pct: null, cost: 0, trades: [] };
     days.set(t.date, day);
-    day.trades.push({ txn: t, value: round(t.qty * t.price), pnl, pct: pnl == null ? null : (pnl / cost) * 100 });
+    day.trades.push({ txn: t, value: round(t.qty * t.price), pnl, pct: pnl == null ? null : (pnl / cost) * 100, cost: pnl == null ? null : cost });
     if (pnl != null) {
       day.pnl = round((day.pnl ?? 0) + pnl);
       day.cost += cost;
       day.pct = (day.pnl / day.cost) * 100;
     }
   }
-  return [...days.values()].reverse().map(({ date, pnl, pct, trades }) => ({ date, pnl, pct, trades }));
+  return [...days.values()].reverse().map(({ date, pnl, pct, cost, trades }) => ({ date, pnl, pct, cost, trades }));
 }

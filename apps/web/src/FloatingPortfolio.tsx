@@ -74,7 +74,12 @@ export function FloatingPortfolio() {
   const enabled = useUI((s) => s.settings.widget);
   // Turning the setting off closes a widget that is open.
   useEffect(() => { if (!enabled) pipApi()?.window?.close(); }, [enabled]);
-  useEffect(() => { win?.resizeTo(SIZES[size].width, SIZES[size].height + (win.outerHeight - win.innerHeight)); }, [size, win]);
+  // The window opens at the chosen size. Resizing an open one is only allowed from a click inside it, so a size picked
+  // in Settings meanwhile applies next time; a refused resize is ignored.
+  useEffect(() => {
+    if (!win || !(win.document.hasFocus?.() ?? false)) return;
+    try { win.resizeTo(SIZES[size].width, SIZES[size].height + (win.outerHeight - win.innerHeight)); } catch { /* needs user activation */ }
+  }, [size, win]);
   if (!win || !enabled) return null;
   return <Shell win={win}><Body win={win} size={size} /></Shell>;
 }
