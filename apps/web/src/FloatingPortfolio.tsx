@@ -10,7 +10,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { create } from 'zustand';
 import { useMarket } from './data';
-import { pct, signed } from './format';
+import { lakhCrore, pct, signed } from './format';
 import { setKeepAlive } from './live';
 import { useBook } from './positions';
 import { useUI } from './store';
@@ -112,12 +112,12 @@ function Body({ win, size }: { win: Window; size: 'full' | 'compact' | 'strip' }
     return { p, tag: stopHit ? 'stop hit' : targetHit ? 'target hit' : null, stopHit };
   }).sort((a, b) => (b.p.unrealizedPct ?? -Infinity) - (a.p.unrealizedPct ?? -Infinity));
   const cls = (n: number | null | undefined) => (n == null || n === 0 ? 'm' : n > 0 ? 'g' : 'r');
-  const up = open.filter((p) => (p.dayPnl ?? 0) > 0).length, down = open.filter((p) => (p.dayPnl ?? 0) < 0).length;
+  const up = open.filter((p) => (p.unrealized ?? 0) > 0).length, down = open.filter((p) => (p.unrealized ?? 0) < 0).length;
   const stops = rows.filter((x) => x.stopHit).length;
   const go = (key: string | null) => { if (!key) return; window.focus(); void navigate({ to: '/stock/$key', params: { key } }); };
 
   if (size === 'strip') return (
-    <div className="strip"><span className="t">P&amp;L</span><span className={`${cls(s.dayPnl)} nm`}>{signed(s.dayPnl)}</span><span className={cls(s.dayPnl)}>{pct(s.dayPct)}</span>{stops > 0 && <><span className="m">·</span><span className="r sm">{stops} stop hit</span></>}</div>
+    <div className="strip"><span className="t">P&amp;L</span><span className={`${cls(s.unrealized)} nm`}>{signed(s.unrealized)}</span><span className={cls(s.unrealized)}>{pct(s.unrealizedPct)}</span>{stops > 0 && <><span className="m">·</span><span className="r sm">{stops} stop hit</span></>}</div>
   );
 
   const shown = size === 'compact' ? rows.slice(0, 3) : rows;
@@ -126,12 +126,12 @@ function Body({ win, size }: { win: Window; size: 'full' | 'compact' | 'strip' }
       {size === 'full' ? <>
         <div className="hd"><span className="t">PORTFOLIO · LIVE</span></div>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
-          <div><div className="t">Today</div><div className={`big ${cls(s.dayPnl)}`}>{signed(s.dayPnl)}</div></div>
-          <div className="rt"><div className={cls(s.dayPnl)} style={{ fontSize: 13 }}>{pct(s.dayPct)}</div><div className="m sm">Open {signed(s.unrealized)}</div></div>
+          <div><div className="t">Unrealized P&amp;L</div><div className={`big ${cls(s.unrealized)}`}>{signed(s.unrealized)}</div></div>
+          <div className="rt"><div className={cls(s.unrealized)} style={{ fontSize: 13 }}>{pct(s.unrealizedPct)}</div><div className="m sm">on {lakhCrore(s.openCost)}</div></div>
         </div>
         <div className="sp"><div style={{ flex: up || 1, background: up ? '#34d399' : '#22252b' }} /><div style={{ flex: down || 0.0001, background: '#f87171' }} /></div>
         <div className="m sm" style={{ marginBottom: 4 }}>{up} up · {down} down · {open.length} holdings</div>
-      </> : <div className="hd"><span className={`${cls(s.dayPnl)} nm`} style={{ fontSize: 15 }}>{signed(s.dayPnl)}</span><span className={cls(s.dayPnl)}>{pct(s.dayPct)}</span></div>}
+      </> : <div className="hd"><span className={`${cls(s.unrealized)} nm`} style={{ fontSize: 15 }}>{signed(s.unrealized)}</span><span className={cls(s.unrealized)}>{pct(s.unrealizedPct)}</span></div>}
       {open.length === 0 && <div className="foot">No open holdings</div>}
       {shown.map(({ p, tag, stopHit }) => {
         const short = p.qty < 0;
