@@ -156,73 +156,85 @@ export function Book({ book }: { book: BookId }) {
 
 type Enriched = { p: ValuedPosition; h: ReturnType<typeof healthOf> | null; step: ReturnType<typeof nextStep> | null };
 
+/** One side of the stop / target display: the price you set and how far it sits from your average cost (a short's levels mirror a long's). */
+function Level({ label, price, avg, ltp, tone: t }: { label: string; price: number | null; avg: number; ltp: number | null; tone: 'bull' | 'bear' }) {
+  if (!price) return <div className="flex items-baseline justify-between gap-2 text-muted"><span className="text-[11px] uppercase tracking-wide">{label}</span><span>Not set</span></div>;
+  const fromAvg = avg > 0 ? (price / avg - 1) * 100 : null;
+  const fromNow = ltp ? (price / ltp - 1) * 100 : null;
+  return (
+    <div className="flex items-baseline justify-between gap-2" title={`${label} ${rupees(price)}${fromAvg != null ? `, ${pct(fromAvg)} from your average cost` : ''}${fromNow != null ? `, ${pct(fromNow)} from the current price` : ''}`}>
+      <span className={cx('text-[11px] font-semibold uppercase tracking-wide', t === 'bull' ? 'text-bull' : 'text-bear')}>{label}</span>
+      <span><b className="font-semibold">{rupees(price)}</b>{fromAvg != null && <span className="ml-1.5 text-[11px] text-muted">{pct(fromAvg)}</span>}</span>
+    </div>
+  );
+}
+
 function HoldingsTable({ rows, book, sort, onSort, readOnly, onTrade }: { rows: Enriched[]; book: BookId; sort: { key: HoldSort; dir: 'asc' | 'desc' }; onSort: (k: HoldSort) => void; readOnly: boolean; onTrade: (i: { stock: Picked; side: 'buy' | 'sell'; qty?: number }) => void }) {
   if (!rows.length) return <p className="px-5 py-10 text-center text-sm text-muted">No open positions match.</p>;
   const H = (k: HoldSort, label: string, align?: 'right') => <SortHead k={k} sort={sort} onSort={onSort} align={align}>{label}</SortHead>;
   return (
-    <div className="overflow-x-auto">
-      <table className="data-table num w-full min-w-[1080px] text-sm">
-        <thead>
-          <tr className="text-left">
-            <th className="!pl-4 sm:!pl-5">{H('name', 'Stock')}</th>
-            <th className="text-right">Qty</th>
-            <th className="text-right">Avg cost</th>
-            <th className="text-right">Price</th>
-            <th className="text-right">{H('day', 'Day P&L', 'right')}</th>
-            <th className="text-right">Invested</th>
-            <th className="text-right">{H('value', 'Value', 'right')}</th>
-            <th className="text-right">{H('pnl', 'Unrealized', 'right')}</th>
-            <th className="text-right">{H('pnlPct', 'Return', 'right')}</th>
-            <th className="text-right">{H('weight', 'Weight', 'right')}</th>
-            <th>{H('health', 'Trend health')}</th>
-            <th>Next step</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(({ p, h, step }) => {
-            const stock: Picked = { key: p.key, sym: p.symbol, name: p.name, ex: p.key?.startsWith('BSE') ? 'BSE' : 'NSE' };
-            return (
-              <tr key={p.symbol + p.key}>
-                <td className="!pl-4 sm:!pl-5">
+    <table className="data-table num w-full table-fixed text-sm [&_td]:align-top [&_td]:!px-2 [&_th]:!px-2">
+      <colgroup>
+        <col className="w-[17%]" /><col className="w-[10%]" /><col className="w-[10%]" /><col className="w-[11%]" /><col className="w-[10%]" /><col className="w-[17%]" /><col className="w-[17%]" /><col className="w-[8%]" />
+      </colgroup>
+      <thead>
+        <tr className="text-left">
+          <th className="!pl-4 sm:!pl-5">{H('name', 'Stock')}</th>
+          <th className="text-right">Qty · Avg</th>
+          <th className="text-right">{H('day', 'Price · Day', 'right')}</th>
+          <th className="text-right">{H('value', 'Value', 'right')}</th>
+          <th className="text-right">{H('pnl', 'P&L · Return', 'right')}</th>
+          <th>Stop · Target</th>
+          <th>{H('health', 'Health · Next step')}</th>
+          <th className="!pr-4 sm:!pr-5" />
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(({ p, h, step }) => {
+          const stock: Picked = { key: p.key, sym: p.symbol, name: p.name, ex: p.key?.startsWith('BSE') ? 'BSE' : 'NSE' };
+          const short = p.qty < 0;
+          return (
+            <tr key={p.symbol + p.key}>
+              <td className="!pl-4 sm:!pl-5">
+                <div className="flex flex-wrap items-center gap-x-1.5">
                   {p.key ? <Link to="/stock/$key" params={{ key: p.key }} className="font-semibold hover:underline">{p.symbol}</Link> : <span className="font-semibold">{p.symbol}</span>}
-                  <span className="block max-w-44 truncate text-xs text-muted">{p.name}</span>
-                  {(p.target || p.stop) && <span className="block text-[11px] text-muted">{p.stop ? `Stop ${rupees(p.stop)}` : ''}{p.stop && p.target ? ' · ' : ''}{p.target ? `Target ${rupees(p.target)}` : ''}</span>}
-                  {p.qty < 0 && <Chip tone="bear" title="Sold first, not yet bought back. A fall in price is a profit, a rise is a loss. Target sits below the sell price, stop above it.">Short</Chip>}
+                  {short && <Chip tone="bear" title="Sold first, not yet bought back. A fall in price is a profit, a rise is a loss. Target sits below the sell price, stop above it.">Short</Chip>}
                   {p.oversold && <Chip tone="warn" title="One sell was larger than the shares held, so it closed the holding and the rest went short.">Check sells</Chip>}
-                </td>
-                <td className="text-right">{p.qty}</td>
-                <td className="text-right">{rupees(p.avg)}</td>
-                <td className="text-right">{p.ltp != null ? rupees(p.ltp) : <span className="text-xs text-muted">no price</span>}</td>
-                <td className={cx('text-right', tone(p.dayPnl))}>{signed(p.dayPnl)}<span className="block text-[11px]">{pct(p.dayPct)}</span></td>
-                <td className="text-right">{rupees(p.invested)}</td>
-                <td className="text-right font-semibold">{p.value != null ? rupees(p.value) : '—'}</td>
-                <td className={cx('text-right font-semibold', tone(p.unrealized))}>{signed(p.unrealized)}</td>
-                <td className={cx('text-right', tone(p.unrealizedPct))}>{pct(p.unrealizedPct)}</td>
-                <td className="text-right text-muted">{p.weight != null ? `${p.weight.toFixed(1)}%` : '—'}</td>
-                <td title={h?.reasons.join('; ')}>{h ? <><Dot tone={HEALTH_TONE[h.level]}>{HEALTH_TEXT[h.level]}</Dot><span className="block text-[11px] text-muted">{p.qty < 0 ? 'Bearish score' : 'Score'} {h.score}/7</span></> : <span className="text-xs text-muted">Not scanned</span>}</td>
-                <td className="max-w-64 text-xs" title={step?.text}>{step ? <><b className={cx(step.tone === 'bear' ? 'text-bear' : step.tone === 'warn' ? 'text-warn' : step.tone === 'bull' ? 'text-bull' : 'text-fg')}>{step.label}</b><span className="line-clamp-2 text-muted">{step.text}</span></> : '—'}</td>
-                <td className="whitespace-nowrap !pr-4 text-right sm:!pr-5">
-                  {!readOnly && <span className="inline-flex gap-1">
-                    {p.qty < 0 ? (
-                      <>
-                        <Button size="sm" onClick={() => onTrade({ stock, side: 'buy', qty: -p.qty })}>Buy back</Button>
-                        <Button size="sm" variant="danger" onClick={() => onTrade({ stock, side: 'sell' })}>Sell more</Button>
-                      </>
-                    ) : (
-                      <>
-                        <Button size="sm" onClick={() => onTrade({ stock, side: 'buy' })}>{book === 'paper' ? 'Add' : 'Buy'}</Button>
-                        <Button size="sm" variant="danger" onClick={() => onTrade({ stock, side: 'sell', qty: p.qty })}>{book === 'paper' ? 'Close' : 'Sell'}</Button>
-                      </>
-                    )}
-                  </span>}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+                </div>
+                <span className="block truncate text-xs text-muted" title={p.name}>{p.name}</span>
+              </td>
+              <td className="text-right"><span className={cx('font-semibold', short && 'text-bear')}>{p.qty}</span><span className="block text-[11px] text-muted">@ {rupees(p.avg)}</span></td>
+              <td className="text-right">{p.ltp != null ? rupees(p.ltp) : <span className="text-xs text-muted">no price</span>}<span className={cx('block text-[11px]', tone(p.dayPnl))}>{signed(p.dayPnl)} · {pct(p.dayPct)}</span></td>
+              <td className="text-right"><b className="font-semibold">{p.value != null ? rupees(p.value) : '—'}</b><span className="block text-[11px] text-muted">{p.weight != null ? `${p.weight.toFixed(1)}% of book` : ''}</span></td>
+              <td className={cx('text-right', tone(p.unrealized))}><b className="font-semibold">{signed(p.unrealized)}</b><span className="block text-[11px]">{pct(p.unrealizedPct)}</span></td>
+              <td className="text-xs">
+                <Level label="Stop" price={p.stop} avg={p.avg} ltp={p.ltp} tone="bear" />
+                <Level label="Target" price={p.target} avg={p.avg} ltp={p.ltp} tone="bull" />
+              </td>
+              <td title={h?.reasons.join('; ')}>
+                {h ? <div className="flex flex-wrap items-center gap-x-2"><Dot tone={HEALTH_TONE[h.level]}>{HEALTH_TEXT[h.level]}</Dot><span className="text-[11px] text-muted">{short ? 'Bearish ' : ''}{h.score}/7</span></div> : <span className="text-xs text-muted">Not scanned</span>}
+                {step && <div className="mt-0.5 text-xs" title={step.text}><b className={cx(step.tone === 'bear' ? 'text-bear' : step.tone === 'warn' ? 'text-warn' : step.tone === 'bull' ? 'text-bull' : 'text-fg')}>{step.label}</b><span className="line-clamp-2 text-muted">{step.text}</span></div>}
+              </td>
+              <td className="!pr-4 text-right sm:!pr-5">
+                {!readOnly && <span className="inline-flex flex-col items-stretch gap-1">
+                  {short ? (
+                    <>
+                      <Button size="sm" onClick={() => onTrade({ stock, side: 'buy', qty: -p.qty })}>Buy back</Button>
+                      <Button size="sm" variant="danger" onClick={() => onTrade({ stock, side: 'sell' })}>Sell more</Button>
+                    </>
+                  ) : (
+                    <>
+                      <Button size="sm" onClick={() => onTrade({ stock, side: 'buy' })}>{book === 'paper' ? 'Add' : 'Buy'}</Button>
+                      <Button size="sm" variant="danger" onClick={() => onTrade({ stock, side: 'sell', qty: p.qty })}>{book === 'paper' ? 'Close' : 'Sell'}</Button>
+                    </>
+                  )}
+                </span>}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
 
