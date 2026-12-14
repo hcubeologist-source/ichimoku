@@ -30,6 +30,7 @@ export function Book({ book }: { book: BookId }) {
   const [view, setView] = useState<View>('open');
   const [dialog, setDialog] = useState<null | { kind: 'trade'; initial?: { stock?: Picked; side?: 'buy' | 'sell'; qty?: number } } | { kind: 'import' }>(null);
   const [q, setQ] = useState('');
+  const [showAttention, setShowAttention] = useState(false);
   const [health, setHealth] = useState<'all' | HealthLevel>('all');
   const { sort, toggle } = useSort<HoldSort>(`book-${book}`, { key: 'value', dir: 'desc' }, ['name', 'value', 'pnl', 'pnlPct', 'day', 'weight', 'health']);
   const legacy = useMemo(() => (book === 'paper' && !readOnly ? legacyPaperTrades() : []), [book, readOnly]);
@@ -103,8 +104,12 @@ export function Book({ book }: { book: BookId }) {
 
           {attention.length > 0 && (
             <Card className="!p-0">
-              <div className="flex items-center gap-2 border-b border-line px-4 py-3 sm:px-5"><span className="text-warn">{Icons.warn}</span><h2 className="text-[15px] font-semibold">Needs attention</h2><span className="ml-auto text-xs text-muted sm:ml-0">{attention.length}<span className="hidden sm:inline"> position{attention.length === 1 ? '' : 's'} weakening or with an exit signal</span></span></div>
-              <ul>
+              <button type="button" aria-expanded={showAttention} onClick={() => setShowAttention((o) => !o)} className={cx('flex w-full items-center gap-2 px-4 py-3 text-left sm:px-5', showAttention && 'border-b border-line')}>
+                <span className={cx('text-muted transition-transform', showAttention && 'rotate-90')}>{Icons.chevron}</span>
+                <span className="text-warn">{Icons.warn}</span><h2 className="text-[15px] font-semibold">Needs attention</h2>
+                <span className="ml-auto text-xs text-muted sm:ml-0">{attention.length}<span className="hidden sm:inline"> position{attention.length === 1 ? '' : 's'} weakening or with an exit signal</span></span>
+              </button>
+              {showAttention && <ul>
                 {attention.map((x) => (
                   <li key={x.p.symbol} className="border-b border-line/70 last:border-0">
                     <div className="flex items-start gap-3 px-4 py-2.5 sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-1 sm:px-5">
@@ -122,7 +127,7 @@ export function Book({ book }: { book: BookId }) {
                     </div>
                   </li>
                 ))}
-              </ul>
+              </ul>}
             </Card>
           )}
 
@@ -158,24 +163,21 @@ type Enriched = { p: ValuedPosition; h: ReturnType<typeof healthOf> | null; step
 
 /** One side of the stop / target display: the price you set and how far it sits from your average cost (a short's levels mirror a long's). */
 function Level({ label, price, avg, ltp, tone: t }: { label: string; price: number | null; avg: number; ltp: number | null; tone: 'bull' | 'bear' }) {
-  if (!price) return <div className="flex items-baseline justify-between gap-2 text-muted"><span className="text-[11px] uppercase tracking-wide">{label}</span><span>Not set</span></div>;
+  const lab = <span className={cx('text-[11px] font-semibold uppercase tracking-wide', t === 'bull' ? 'text-bull' : 'text-bear')}>{label}</span>;
+  if (!price) return <>{lab}<span className="text-muted">Not set</span><span /></>;
   const fromAvg = avg > 0 ? (price / avg - 1) * 100 : null;
   const fromNow = ltp ? (price / ltp - 1) * 100 : null;
-  return (
-    <div className="flex items-baseline justify-between gap-2" title={`${label} ${rupees(price)}${fromAvg != null ? `, ${pct(fromAvg)} from your average cost` : ''}${fromNow != null ? `, ${pct(fromNow)} from the current price` : ''}`}>
-      <span className={cx('text-[11px] font-semibold uppercase tracking-wide', t === 'bull' ? 'text-bull' : 'text-bear')}>{label}</span>
-      <span><b className="font-semibold">{rupees(price)}</b>{fromAvg != null && <span className="ml-1.5 text-[11px] text-muted">{pct(fromAvg)}</span>}</span>
-    </div>
-  );
+  const tip = `${label} ${rupees(price)}${fromAvg != null ? `, ${pct(fromAvg)} from your average cost` : ''}${fromNow != null ? `, ${pct(fromNow)} from the current price` : ''}`;
+  return <>{lab}<b className="font-semibold" title={tip}>{rupees(price)}</b><span className="text-[11px] text-muted" title={tip}>{fromAvg != null ? pct(fromAvg) : ''}</span></>;
 }
 
 function HoldingsTable({ rows, book, sort, onSort, readOnly, onTrade }: { rows: Enriched[]; book: BookId; sort: { key: HoldSort; dir: 'asc' | 'desc' }; onSort: (k: HoldSort) => void; readOnly: boolean; onTrade: (i: { stock: Picked; side: 'buy' | 'sell'; qty?: number }) => void }) {
   if (!rows.length) return <p className="px-5 py-10 text-center text-sm text-muted">No open positions match.</p>;
   const H = (k: HoldSort, label: string, align?: 'right') => <SortHead k={k} sort={sort} onSort={onSort} align={align}>{label}</SortHead>;
   return (
-    <table className="data-table num w-full table-fixed text-sm [&_td]:align-top [&_td]:!px-2 [&_th]:!px-2">
+    <table className="data-table num w-full table-fixed text-sm [&_td]:align-middle [&_td]:!px-2 [&_th]:!px-2">
       <colgroup>
-        <col className="w-[17%]" /><col className="w-[10%]" /><col className="w-[10%]" /><col className="w-[11%]" /><col className="w-[10%]" /><col className="w-[17%]" /><col className="w-[17%]" /><col className="w-[8%]" />
+        <col className="w-[15%]" /><col className="w-[9%]" /><col className="w-[11%]" /><col className="w-[11%]" /><col className="w-[10%]" /><col className="w-[15%]" /><col className="w-[19%]" /><col className="w-[10%]" />
       </colgroup>
       <thead>
         <tr className="text-left">
@@ -208,19 +210,21 @@ function HoldingsTable({ rows, book, sort, onSort, readOnly, onTrade }: { rows: 
               <td className="text-right"><b className="font-semibold">{p.value != null ? rupees(p.value) : '—'}</b><span className="block text-[11px] text-muted">{p.weight != null ? `${p.weight.toFixed(1)}% of book` : ''}</span></td>
               <td className={cx('text-right', tone(p.unrealized))}><b className="font-semibold">{signed(p.unrealized)}</b><span className="block text-[11px]">{pct(p.unrealizedPct)}</span></td>
               <td className="text-xs">
-                <Level label="Stop" price={p.stop} avg={p.avg} ltp={p.ltp} tone="bear" />
-                <Level label="Target" price={p.target} avg={p.avg} ltp={p.ltp} tone="bull" />
+                <div className="grid w-max grid-cols-[3rem_auto_auto] items-baseline gap-x-2 gap-y-0.5">
+                  <Level label="Stop" price={p.stop} avg={p.avg} ltp={p.ltp} tone="bear" />
+                  <Level label="Target" price={p.target} avg={p.avg} ltp={p.ltp} tone="bull" />
+                </div>
               </td>
               <td title={h?.reasons.join('; ')}>
                 {h ? <div className="flex flex-wrap items-center gap-x-2"><Dot tone={HEALTH_TONE[h.level]}>{HEALTH_TEXT[h.level]}</Dot><span className="text-[11px] text-muted">{short ? 'Bearish ' : ''}{h.score}/7</span></div> : <span className="text-xs text-muted">Not scanned</span>}
-                {step && <div className="mt-0.5 text-xs" title={step.text}><b className={cx(step.tone === 'bear' ? 'text-bear' : step.tone === 'warn' ? 'text-warn' : step.tone === 'bull' ? 'text-bull' : 'text-fg')}>{step.label}</b><span className="line-clamp-2 text-muted">{step.text}</span></div>}
+                {step && <div className="mt-0.5 flex min-w-0 gap-1.5 text-xs" title={step.text}><b className={cx('shrink-0', step.tone === 'bear' ? 'text-bear' : step.tone === 'warn' ? 'text-warn' : step.tone === 'bull' ? 'text-bull' : 'text-fg')}>{step.label}</b><span className="truncate text-muted">{step.text}</span></div>}
               </td>
               <td className="!pr-4 text-right sm:!pr-5">
-                {!readOnly && <span className="inline-flex flex-col items-stretch gap-1">
+                {!readOnly && <span className="inline-flex gap-1">
                   {short ? (
                     <>
-                      <Button size="sm" onClick={() => onTrade({ stock, side: 'buy', qty: -p.qty })}>Buy back</Button>
-                      <Button size="sm" variant="danger" onClick={() => onTrade({ stock, side: 'sell' })}>Sell more</Button>
+                      <Button size="sm" title="Buy back the whole short" onClick={() => onTrade({ stock, side: 'buy', qty: -p.qty })}>Cover</Button>
+                      <Button size="sm" variant="danger" title="Sell more, adding to the short" onClick={() => onTrade({ stock, side: 'sell' })}>Short</Button>
                     </>
                   ) : (
                     <>
