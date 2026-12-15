@@ -21,7 +21,12 @@ export interface SnapshotPayload {
 export const useSnapshot = () =>
   useQuery({
     queryKey: ['snapshot'],
-    queryFn: () => api<SnapshotPayload>('/api/scanner/snapshot'),
+    queryFn: async () => {
+      const s = await api<SnapshotPayload>('/api/scanner/snapshot');
+      // A malformed or partial payload (no rows) must read as a failed load, not crash every screen that reads the rows.
+      if (!s || !Array.isArray(s.rows)) throw new Error('Snapshot payload has no rows');
+      return s;
+    },
     staleTime: 60_000,
     refetchInterval: (q) => (q.state.data && !q.state.data.complete ? 60_000 : 5 * 60_000),
     retry: (n, e) => n < 1 && !(e instanceof ApiError && e.status === 503),
