@@ -70,7 +70,8 @@ export function errorResponse(c: Ctx, e: unknown) {
   if (e instanceof TimeoutError) return c.json({ error: 'upstream_timeout' }, 504);
   if (e instanceof HttpError) return c.json({ error: 'upstream_error', status: e.status }, 502);
   console.error('market internal error', e instanceof Error ? `${e.name}: ${e.message}` : String(e)); // visible in the Pages function logs
-  return c.json({ error: 'internal' }, 500);
+  // The error's name and message (never a secret: these are our own code paths) so a failing route can be read from the browser.
+  return c.json({ error: 'internal', detail: e instanceof Error ? `${e.name}: ${e.message}`.slice(0, 200) : String(e).slice(0, 200) }, 500);
 }
 
 const noCreds = (c: Ctx) => c.json({ error: 'no_credentials', demo: true }, 503);

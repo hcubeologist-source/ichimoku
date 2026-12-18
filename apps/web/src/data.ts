@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, api } from './api';
 import { useEffect, useMemo, useState } from 'react';
-import { snapshotStaleness, withPrevClose, type Candle, type Evidence, type ExpectationAccuracy, type NewsItem, type Quote, type RegimeResult, type SnapshotRow, type TradePlan } from '@ichimoku/core';
+import { istDate, snapshotStaleness, withPrevClose, type Candle, type Evidence, type ExpectationAccuracy, type NewsItem, type Quote, type RegimeResult, type SnapshotRow, type TradePlan } from '@ichimoku/core';
 import { isKeepAlive, useFeedKeys, useLive } from './live';
 
 export type FeedNews = NewsItem & { key: string; sym: string };
@@ -70,7 +70,8 @@ const QUOTES_CACHE = 'ichimoku-quotes-all';
 function cachedQuotes(): AllQuotesWire | undefined {
   try {
     const v = JSON.parse(localStorage.getItem(QUOTES_CACHE) ?? 'null') as AllQuotesWire | null;
-    return v && Array.isArray(v.keys) && Array.isArray(v.q) && Date.now() - v.asof < 4 * 86_400_000 ? v : undefined;
+    // Never a previous session's prices once today's session has started: they would look current (and give a wrong day change).
+    return v && Array.isArray(v.keys) && Array.isArray(v.q) && Date.now() - v.asof < 4 * 86_400_000 && (v.d ?? istDate(v.asof)) > istDate(Date.now() - 555 * 60_000 - 86_400_000) ? v : undefined;
   } catch {
     return undefined;
   }
